@@ -1300,11 +1300,13 @@ pub(super) fn setting_row(
         .child(
             sharp_div()
                 .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(SPACE_1))
                 .child(
                     sharp_div()
+                        .w_full()
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme_color(theme.text.primary))
@@ -1312,12 +1314,13 @@ pub(super) fn setting_row(
                 )
                 .child(
                     sharp_div()
+                        .w_full()
                         .text_size(px(11.0))
                         .text_color(theme_color(theme.text.secondary))
                         .child(description.to_string()),
                 ),
         )
-        .child(control)
+        .child(sharp_div().flex_none().max_w_full().child(control))
 }
 
 /// Shared sharp-cornered inline text input box (0px corners, insert-cursor bar when focused).
