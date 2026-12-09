@@ -3,6 +3,10 @@
 > [!TIP]
 > Run `:onboarding` inside CC Writer for an interactive quick demo of all features and Markdown syntax.
 
+![Distraction-free canvas with Live Preview and Focus Dimming](images/Screenshot%20Demo%201.png)
+
+![Library and Proofing side panes](images/Screenshot%20Demo%202.png)
+
 ## About CC Writer
 
 CC Writer is a distraction-free, Vim-first Markdown writing app built natively for Apple Silicon macOS. Your prose stays centered with typewriter scrolling and zero persistent chrome, while side panes remain hidden until you move to the left or right screen edge or open them with a command.
