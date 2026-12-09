@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-09
+
+### Fixed
+- Scroll wheel inside Settings lists (font picker, proofing dictionary, Harper rules) no longer scrolls the whole settings modal behind them.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added
@@ -20,5 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unified Settings (`Cmd+,` / `:settings`) with built-in `One Dark`, `One Light`, and `Bamboo` themes and custom TOML theme support.
 - Native macOS `.app` bundler (`ccw-bundle`) with Markdown file type associations and ad-hoc signing.
 
-[Unreleased]: https://github.com/ctrl0477/cc-writer/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/ctrl0477/cc-writer/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/ctrl0477/cc-writer/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/ctrl0477/cc-writer/releases/tag/v0.1.0

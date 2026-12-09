@@ -694,6 +694,7 @@ impl SettingsModal {
         }
 
         let filtered_len = self.filtered_font_indices.len();
+        let font_picker_scroll = self.font_picker_scroll.clone();
         let list = sharp_div()
             .w_full()
             .h(px(168.0))
@@ -795,7 +796,12 @@ impl SettingsModal {
                     }),
                 )
                 .size_full()
-                .track_scroll(self.font_picker_scroll.clone()),
+                .track_scroll(font_picker_scroll.clone())
+                .on_scroll_wheel(move |_, _, cx| {
+                    if font_picker_scroll.is_scrollable() {
+                        cx.stop_propagation();
+                    }
+                }),
             );
 
         sharp_div()

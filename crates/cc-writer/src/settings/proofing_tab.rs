@@ -495,6 +495,7 @@ impl SettingsModal {
                 .child("No custom words yet.")
                 .into_any_element()
         } else {
+            let dict_scroll = scroll_handle.clone();
             sharp_div()
                 .w_full()
                 .h(px(128.0))
@@ -569,7 +570,12 @@ impl SettingsModal {
                         }),
                     )
                     .size_full()
-                    .track_scroll(scroll_handle),
+                    .track_scroll(scroll_handle)
+                    .on_scroll_wheel(move |_, _, cx| {
+                        if dict_scroll.is_scrollable() {
+                            cx.stop_propagation();
+                        }
+                    }),
                 )
                 .into_any_element()
         };
@@ -682,6 +688,7 @@ impl SettingsModal {
                 .child("No Harper rules match your filter.")
                 .into_any_element()
         } else {
+            let rules_scroll = self.rules_scroll.clone();
             sharp_div()
                 .w_full()
                 .h(px(280.0))
@@ -838,7 +845,12 @@ impl SettingsModal {
                         }),
                     )
                     .size_full()
-                    .track_scroll(self.rules_scroll.clone()),
+                    .track_scroll(rules_scroll.clone())
+                    .on_scroll_wheel(move |_, _, cx| {
+                        if rules_scroll.is_scrollable() {
+                            cx.stop_propagation();
+                        }
+                    }),
                 )
                 .into_any_element()
         };

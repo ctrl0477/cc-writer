@@ -1277,7 +1277,7 @@ dependencies = [
 
 [[package]]
 name = "cc-writer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ccw-core",
  "gpui",
@@ -1287,14 +1287,14 @@ dependencies = [
 
 [[package]]
 name = "ccw-bundle"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "ccw-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
