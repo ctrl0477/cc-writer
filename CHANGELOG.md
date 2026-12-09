@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-09
+
+### Added
+- Distraction-free, Vim-first Markdown editor built natively for Apple Silicon macOS (GPUI).
+- Dual editing modes: Styled Raw Markdown and Rendered Markdown (Live Preview) with active-line raw reveal (`Cmd+E` / `:render`), plus Focus Dimming (`Off`, `Sentence`, `Paragraph`).
+- Full Vim modal editing (`i`/`a`/`o`, `v`/`V`/`Ctrl+V`, `R`, `:`, `/`/`?`, `.`, registers, text objects, ex commands) alongside standard macOS shortcuts.
+- Multi-vault Library pane (`:library`, `:vault`) with plain `.md` storage, folder/note management, and Quick Switcher (`Cmd+P` / `:find`).
+- Local, offline grammar and spelling proofing powered by Harper (`:proof`), inline hover popover, Option+hover quick fixes, and per-vault dictionary/ignore lists.
+- Sidecar Comments (`:comment`, `:comments`) and Archives (`:snapshot`, `:archive`) stored cleanly in `.ccwriter/`.
+- Live document Stats (`:stats`) excluding YAML frontmatter, plus built-in `:onboarding` interactive guide.
+- Unified Settings (`Cmd+,` / `:settings`) with built-in `One Dark`, `One Light`, and `Bamboo` themes and custom TOML theme support.
+- Native macOS `.app` bundler (`ccw-bundle`) with Markdown file type associations and ad-hoc signing.
+
+[Unreleased]: https://github.com/ctrl0477/cc-writer/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/ctrl0477/cc-writer/releases/tag/v0.1.0
