@@ -1,0 +1,58 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ccw-core",
+    "crates/cc-writer",
+    "crates/ccw-bundle",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["CC Writer Contributors"]
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+thiserror = "2"
+ropey = "1"
+regex = "1"
+pulldown-cmark = "0.13"
+harper-core = { version = "3", features = ["concurrent"] }
+notify = "8"
+trash = "5"
+nucleo-matcher = "0.3"
+dirs = "6"
+zip = { version = "8.6", default-features = false, features = ["deflate"] }
+gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+raw-window-handle = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }
+
+[profile.dev.package.ropey]
+opt-level = 3
+
+[profile.dev.package.harper-core]
+opt-level = 3
+
+[profile.dev.package.pulldown-cmark]
+opt-level = 3
+
+[profile.dev.package.nucleo-matcher]
+opt-level = 3
+
+[profile.dev.package.taffy]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
