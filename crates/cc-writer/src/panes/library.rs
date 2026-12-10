@@ -225,6 +225,13 @@ impl LibraryPane {
         cx.notify();
     }
 
+    /// Close the right-click context menu (e.g. when the left pane hides).
+    pub fn dismiss_context_menu(&mut self, cx: &mut Context<Self>) {
+        if self.context_menu.is_some() {
+            self.set_context_menu(None, cx);
+        }
+    }
+
     fn set_dropdown_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.vault_dropdown_open = open;
         if open {

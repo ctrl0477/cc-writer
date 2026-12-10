@@ -2570,6 +2570,10 @@ impl EditorView {
             PaneSide::Right => self.right_pane.apply(event),
         };
         self.handle_pane_effect(side, effect, window, cx);
+        if side == PaneSide::Left && !self.left_pane.is_visible() {
+            self.library_pane
+                .update(cx, |pane, cx| pane.dismiss_context_menu(cx));
+        }
 
         let (pane_visible, pane_locked) = match side {
             PaneSide::Left => (self.left_pane.is_visible(), self.left_pane.interaction_lock),
@@ -2662,6 +2666,10 @@ impl EditorView {
                             }
                         };
                         if is_hidden {
+                            if side == PaneSide::Left {
+                                view.library_pane
+                                    .update(cx, |pane, cx| pane.dismiss_context_menu(cx));
+                            }
                             view.clear_pane_pending_keys(side, cx);
                             if view.is_pane_focused(side, window, cx) && !view.any_modal_open() {
                                 view.focus_handle.focus(window);
