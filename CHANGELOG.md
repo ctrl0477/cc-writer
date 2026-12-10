@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-11
+
+### Fixed
+- Library pane no longer stays open while its right-click context menu is shown; autohide resumes normally.
+- Editor shortcuts (e.g. `Cmd+K` insert link) no longer act on the document underneath while Quick Switcher or Settings is open. `Cmd+P` and `Cmd+,` still toggle those overlays.
+- Ignored Proof suggestions stay suppressed when typing near them, instead of being dropped from the saved ignores on the next proof pass.
+
 ## [0.1.2] - 2026-12-10
 
 ### Fixed
@@ -30,7 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unified Settings (`Cmd+,` / `:settings`) with built-in `One Dark`, `One Light`, and `Bamboo` themes and custom TOML theme support.
 - Native macOS `.app` bundler (`ccw-bundle`) with Markdown file type associations and ad-hoc signing.
 
-[Unreleased]: https://github.com/ctrl0477/cc-writer/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/ctrl0477/cc-writer/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/ctrl0477/cc-writer/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/ctrl0477/cc-writer/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/ctrl0477/cc-writer/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/ctrl0477/cc-writer/releases/tag/v0.1.0
