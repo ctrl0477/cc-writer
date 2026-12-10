@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-11
+
+### Fixed
+- Library left pane stays open and keeps rendering while you drag notes, image assets, or folders. It previously hid mid-drag because the drag briefly reported the pointer as having left the pane.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added
@@ -53,7 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unified Settings (`Cmd+,` / `:settings`) with built-in `One Dark`, `One Light`, and `Bamboo` themes and custom TOML theme support.
 - Native macOS `.app` bundler (`ccw-bundle`) with Markdown file type associations and ad-hoc signing.
 
-[Unreleased]: https://github.com/ctrl0477/cc-writer/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/ctrl0477/cc-writer/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/ctrl0477/cc-writer/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ctrl0477/cc-writer/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/ctrl0477/cc-writer/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/ctrl0477/cc-writer/compare/v0.1.2...v0.1.3
