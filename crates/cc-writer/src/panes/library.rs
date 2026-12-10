@@ -184,6 +184,11 @@ impl LibraryPane {
         self.focus_handle.clone()
     }
 
+    /// Returns `true` while the pane holds an interaction lock (open vault dropdown or inline prompt).
+    pub fn interaction_locked(&self) -> bool {
+        self.vault_dropdown_open || self.inline_prompt.is_some()
+    }
+
     /// Returns `true` when an inline text input prompt (New Note/Folder, Rename, Move) is active.
     pub fn has_active_text_input(&self) -> bool {
         matches!(
@@ -243,8 +248,9 @@ impl LibraryPane {
     }
 
     fn update_interaction_lock(&self, cx: &mut Context<Self>) {
-        let locked = self.vault_dropdown_open || self.inline_prompt.is_some();
-        cx.emit(LibraryEvent::InteractionLockChanged(locked));
+        cx.emit(LibraryEvent::InteractionLockChanged(
+            self.interaction_locked(),
+        ));
     }
 
     fn set_context_menu(&mut self, menu: Option<ContextMenuState>, cx: &mut Context<Self>) {

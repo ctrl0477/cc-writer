@@ -352,6 +352,24 @@ fn watcher_closes_async_receiver_cleanly_on_drop() {
 }
 
 #[test]
+fn pinned_pane_stays_open_during_library_drag() {
+    let mut pane = PaneController::new(PaneSide::Left, DEFAULT_PANE_WIDTH_PX);
+    pane.apply(PaneEvent::OpenByCommand);
+    pane.apply(PaneEvent::PointerEnteredPane);
+
+    // A GPUI drag reports hover as left; the held lock must keep the pane open.
+    pane.set_interaction_lock(true);
+    assert_eq!(pane.apply(PaneEvent::PointerLeftPane), PaneEffect::None);
+    pane.apply(PaneEvent::HideTimerElapsed);
+    assert!(pane.is_visible());
+
+    // Drag ends with the pointer outside the pane: auto-hide resumes.
+    assert_eq!(pane.set_interaction_lock(false), PaneEffect::ScheduleHide);
+    pane.apply(PaneEvent::HideTimerElapsed);
+    assert!(!pane.is_visible());
+}
+
+#[test]
 fn pane_state_machine_matches_spec_transitions() {
     let mut pane = PaneController::new(PaneSide::Left, DEFAULT_PANE_WIDTH_PX);
     assert!(!pane.is_visible());

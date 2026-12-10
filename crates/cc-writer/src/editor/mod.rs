@@ -225,6 +225,8 @@ pub struct EditorView {
     right_pane: PaneController,
     left_hide_task: Option<Task<()>>,
     right_hide_task: Option<Task<()>>,
+    /// True while a Library drag holds the left pane open (GPUI reports hover as left during drags).
+    left_drag_locked: bool,
     resizing_pane: Option<PaneSide>,
     library_pane: Entity<LibraryPane>,
     tools_pane: Entity<ToolsPane>,
@@ -338,7 +340,8 @@ impl EditorView {
                     cx.notify();
                 }
                 LibraryEvent::InteractionLockChanged(locked) => {
-                    let effect = this.left_pane.set_interaction_lock(*locked);
+                    let locked = *locked || this.left_drag_locked;
+                    let effect = this.left_pane.set_interaction_lock(locked);
                     this.handle_pane_effect(PaneSide::Left, effect, window, cx);
                 }
                 LibraryEvent::StatusNotice(msg) => {
@@ -541,6 +544,7 @@ impl EditorView {
             right_pane,
             left_hide_task: None,
             right_hide_task: None,
+            left_drag_locked: false,
             resizing_pane: None,
             library_pane,
             tools_pane,
@@ -4050,6 +4054,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.alt_modifier_down = event.modifiers.alt;
+        self.sync_left_drag_lock(window, cx);
 
         if let Some(side) = self.resizing_pane {
             if !event.dragging() {
@@ -4119,7 +4124,26 @@ impl EditorView {
         self.sync_drag_autoscroll(window, cx);
     }
 
+    /// Hold the left pane open while a drag is in progress. GPUI reports `on_hover` as left
+    /// for every element during a drag, which would otherwise schedule an auto-hide.
+    fn sync_left_drag_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dragging = cx.has_active_drag();
+        self.set_left_drag_lock(dragging, window, cx);
+    }
+
+    fn set_left_drag_lock(&mut self, dragging: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.left_drag_locked == dragging {
+            return;
+        }
+        self.left_drag_locked = dragging;
+        let locked = dragging || self.library_pane.read(cx).interaction_locked();
+        let effect = self.left_pane.set_interaction_lock(locked);
+        self.handle_pane_effect(PaneSide::Left, effect, window, cx);
+    }
+
     fn on_mouse_up(&mut self, _event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The drag ends on mouse-up (its handlers run before GPUI clears the drag), so release here.
+        self.set_left_drag_lock(false, window, cx);
         if let Some(side) = self.resizing_pane.take() {
             self.apply_pane_event(side, PaneEvent::ResizeEnd, window, cx);
             let state = cx.global::<AppStateGlobal>().0.clone();
