@@ -2,14 +2,18 @@
 //!
 //! Covers registering an existing folder as a vault, creating a new vault directory
 //! (with `.ccwriter/` metadata), switching active vault, setting default vault,
-//! revealing in Finder, and non-destructive removal from the vault registry.
+//! revealing in Finder, non-destructive removal from the vault registry, and the Library
+//! sort order for folders, subfolders, and notes.
 
-use super::{ActiveTextField, SettingsEvent, SettingsModal, section_header, sharp_text_input};
+use super::{
+    ActiveTextField, SettingsEvent, SettingsModal, section_header, setting_row, sharp_text_input,
+};
 use crate::ui::{
     AppConfigGlobal, MIN_BORDER_TEXT_INSET_PX, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
     sharp_div, theme_color,
 };
 use crate::vault_store::AppVaultStore;
+use ccw_core::config::LibrarySortOrder;
 use ccw_core::theme::Theme;
 use gpui::{AnyElement, Context, FontWeight, MouseButton, Styled, div, prelude::*, px};
 
@@ -177,6 +181,62 @@ impl SettingsModal {
         } else {
             None
         };
+
+        // Library sort order (folders, subfolders, and notes across the Library tree)
+        let library_sort = cx.global::<AppConfigGlobal>().0.library.sort_order;
+        let mut library_sort_ctrl = sharp_div().flex().flex_row().items_center();
+        for (i, order) in LibrarySortOrder::ALL.iter().copied().enumerate() {
+            let active = library_sort == order;
+            library_sort_ctrl = library_sort_ctrl.child(
+                sharp_div()
+                    .id(("lib-sort-opt", i))
+                    .px(px(SPACE_3))
+                    .py(px(SPACE_1))
+                    .bg(if active {
+                        theme_color(theme.surfaces.active)
+                    } else {
+                        theme_color(theme.surfaces.pane)
+                    })
+                    .hover(|s| s.bg(theme_color(theme.surfaces.hover)))
+                    .border_1()
+                    .border_color(if active {
+                        theme_color(theme.borders.focused)
+                    } else {
+                        theme_color(theme.borders.default)
+                    })
+                    .text_size(px(12.0))
+                    .font_weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if active {
+                        theme_color(theme.text.primary)
+                    } else {
+                        theme_color(theme.text.secondary)
+                    })
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, _window, cx| {
+                            this.set_library_sort_order(order, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(order.label()),
+            );
+        }
+        let library_section = sharp_div().flex().flex_col().child(section_header(
+            "Library",
+            "Order of folders, subfolders, and notes in the Library tree. Folders always list before notes.",
+            theme,
+        ))
+        .child(setting_row(
+            "Sort Order",
+            "Recently Opened lists the latest-used items first. Alphabetical orders by name.",
+            theme,
+            library_sort_ctrl,
+        ));
 
         // Registered Vaults list
         let mut vault_cards = sharp_div().w_full().flex().flex_col().gap(px(SPACE_2));
@@ -566,6 +626,26 @@ impl SettingsModal {
             root = root.child(panel);
         }
 
-        root.child(vault_cards).into_any_element()
+        root.child(library_section)
+            .child(vault_cards)
+            .into_any_element()
+    }
+}
+
+impl SettingsModal {
+    /// Apply a Library sort order: update config, re-sort the shared Library tree, and persist.
+    pub(super) fn set_library_sort_order(
+        &mut self,
+        order: LibrarySortOrder,
+        cx: &mut Context<Self>,
+    ) {
+        if cx.global::<AppConfigGlobal>().0.library.sort_order == order {
+            return;
+        }
+        cx.global_mut::<AppConfigGlobal>().0.library.sort_order = order;
+        let store = cx.global::<AppVaultStore>().0.clone();
+        store.update(cx, |store, cx| store.resort(cx));
+        self.persist_config_and_sync(false, false, false, cx);
+        self.set_info(format!("Library sort: {}", order.label()), cx);
     }
 }

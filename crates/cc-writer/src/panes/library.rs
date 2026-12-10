@@ -1,4 +1,4 @@
-//! Left Pane — Library: multi-vault switcher (`Ctrl+1`-`9`), recency-sorted collapsible `.md`
+//! Left Pane — Library: multi-vault switcher (`Ctrl+1`-`9`), collapsible `.md`
 //! folder/note tree (`1`-`9` for notes, `Shift+1`-`9` for folders), inline create/rename/move/trash
 //! actions, and full Vim navigation (`j/k/h/l/gg/G/Enter/o/a/A/r/m/d/Esc`).
 

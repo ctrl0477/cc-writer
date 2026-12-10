@@ -48,7 +48,7 @@ pub use watcher::{
     AsyncEventReceiver, VaultWatchEvent, VaultWatcher, classify_notify_event, is_ignored_vault_path,
 };
 
-use crate::config::{AppConfig, AppState, VaultEntry};
+use crate::config::{AppConfig, AppState, LibrarySortOrder, VaultEntry};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -230,15 +230,20 @@ impl Vault {
         Ok(())
     }
 
-    /// Scan the vault directory into a [`VaultTree`] + flat note index, sorted by recency
-    /// (`last_opened` descending) with case-insensitive alphabetical tie-breaking.
+    /// Scan the vault directory into a [`VaultTree`] + flat note index, sorted by the default
+    /// [`LibrarySortOrder`] (recently opened first).
     pub fn scan_tree(&self) -> Result<VaultTree, VaultError> {
+        self.scan_tree_sorted(LibrarySortOrder::default())
+    }
+
+    /// Scan the vault directory into a [`VaultTree`] + flat note index sorted by `order`.
+    pub fn scan_tree_sorted(&self, order: LibrarySortOrder) -> Result<VaultTree, VaultError> {
         let mut tree = VaultTree::scan(&self.root)?;
-        if let Ok(meta) = self.load_metadata()
-            && !meta.last_opened.is_empty()
-        {
-            tree.sort_by_recency(&meta.last_opened);
-        }
+        let last_opened = self
+            .load_metadata()
+            .map(|m| m.last_opened)
+            .unwrap_or_default();
+        tree.sort(order, &last_opened);
         Ok(tree)
     }
 

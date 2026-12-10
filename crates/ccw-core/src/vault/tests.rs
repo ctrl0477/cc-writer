@@ -725,6 +725,86 @@ fn vault_tree_sorts_folders_subfolders_and_notes_by_recency_and_migrates_metadat
 }
 
 #[test]
+fn library_sort_order_applies_alphabetical_modes_at_every_level() {
+    use crate::config::LibrarySortOrder;
+
+    let dir = TempDirGuard::new("library_sort_order");
+    let vault = Vault::new(dir.path());
+    vault.create_folder("", "beta").unwrap();
+    vault.create_folder("", "Alpha").unwrap();
+    vault.create_folder("beta", "delta").unwrap();
+    vault.create_folder("beta", "Charlie").unwrap();
+    vault.create_note("beta", "zz", "# Z").unwrap();
+    vault.create_note("beta", "aa", "# A").unwrap();
+    vault.create_note("", "Zed", "# Z").unwrap();
+    vault.create_note("", "mango", "# M").unwrap();
+    vault.create_note("", "apple", "# A").unwrap();
+    // `intro-2` sorts before `intro.md` by raw filename, but after `intro` by display name.
+    vault.create_note("", "intro", "# I").unwrap();
+    vault.create_note("", "intro-2", "# I2").unwrap();
+
+    let top = |order| -> Vec<String> {
+        vault
+            .scan_tree_sorted(order)
+            .unwrap()
+            .nodes
+            .iter()
+            .map(|n| n.name.clone())
+            .collect()
+    };
+
+    // A → Z: folders first, then notes by display name (case-insensitive).
+    assert_eq!(
+        top(LibrarySortOrder::Alphabetical),
+        vec![
+            "Alpha",
+            "beta",
+            "apple.md",
+            "intro.md",
+            "intro-2.md",
+            "mango.md",
+            "Zed.md"
+        ]
+    );
+
+    // Z → A: folders still first, notes reversed.
+    assert_eq!(
+        top(LibrarySortOrder::AlphabeticalDescending),
+        vec![
+            "beta",
+            "Alpha",
+            "Zed.md",
+            "mango.md",
+            "intro-2.md",
+            "intro.md",
+            "apple.md"
+        ]
+    );
+
+    // Subfolders and their notes follow the same order.
+    let tree = vault
+        .scan_tree_sorted(LibrarySortOrder::AlphabeticalDescending)
+        .unwrap();
+    let beta_kids: Vec<&str> = tree.nodes[0]
+        .children()
+        .iter()
+        .map(|n| n.name.as_str())
+        .collect();
+    assert_eq!(beta_kids, vec!["delta", "Charlie", "zz.md", "aa.md"]);
+
+    // Recently Opened (default) still promotes recent items above alphabetical order.
+    vault.record_last_opened("apple.md", 500).unwrap();
+    let recent = top(LibrarySortOrder::RecentlyOpened);
+    // Folders still lead; among notes the recently opened one moves to the top.
+    assert_eq!(&recent[..2], &["Alpha", "beta"]);
+    assert_eq!(recent[2], "apple.md");
+    assert_eq!(vault.scan_tree().unwrap().nodes[2].name, "apple.md");
+
+    // Switching back to alphabetical ignores recency entirely.
+    assert_eq!(top(LibrarySortOrder::Alphabetical)[2], "apple.md");
+}
+
+#[test]
 fn image_assets_are_listed_in_folders_and_rename_keeps_extension() {
     let dir = TempDirGuard::new("assets");
     let vault = Vault::new(dir.path());

@@ -5,6 +5,8 @@
 //! listed inside folders; only notes enter the flat note index. Folders sort before
 //! files, case-insensitively.
 
+use crate::config::LibrarySortOrder;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -128,14 +130,14 @@ impl VaultTree {
         out
     }
 
-    /// Re-sort folders, subfolders, and notes at every level by `last_opened` recency
-    /// (most recently opened first), falling back to case-insensitive alphabetical order.
+    /// Re-sort folders, subfolders, and notes at every level using `order`.
     ///
-    /// A folder's effective recency is the maximum of its own `last_opened` timestamp and
-    /// the effective recency of any descendant folder or note. Folders always sort before
-    /// sibling notes at the same directory level.
-    pub fn sort_by_recency(&mut self, last_opened: &BTreeMap<String, u64>) {
-        sort_nodes_by_recency(&mut self.nodes, last_opened);
+    /// [`LibrarySortOrder::RecentlyOpened`] uses `last_opened` recency (most recent first),
+    /// where a folder's effective recency is the maximum of its own timestamp and that of
+    /// any descendant. The alphabetical orders compare display names case-insensitively.
+    /// Folders always sort before sibling notes at the same directory level.
+    pub fn sort(&mut self, order: LibrarySortOrder, last_opened: &BTreeMap<String, u64>) {
+        sort_nodes(&mut self.nodes, order, last_opened);
     }
 
     /// Return the normalized parent folder relative path (`""` for top-level entries).
@@ -293,19 +295,23 @@ fn scan_dir(
     nodes.sort_by(|a, b| {
         b.is_folder()
             .cmp(&a.is_folder())
-            .then_with(|| {
-                a.name
-                    .to_ascii_lowercase()
-                    .cmp(&b.name.to_ascii_lowercase())
-            })
-            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| alphabetical_cmp(a, b))
     });
 
     Ok(nodes)
 }
 
-fn sort_nodes_by_recency(
+/// Case-insensitive ascending comparison by display name (`.md` stripped), with exact tie-break.
+fn alphabetical_cmp(a: &VaultNode, b: &VaultNode) -> Ordering {
+    a.display_name()
+        .to_ascii_lowercase()
+        .cmp(&b.display_name().to_ascii_lowercase())
+        .then_with(|| a.name.cmp(&b.name))
+}
+
+fn sort_nodes(
     nodes: &mut [VaultNode],
+    order: LibrarySortOrder,
     last_opened: &BTreeMap<String, u64>,
 ) -> Option<u64> {
     let mut recencies: Vec<Option<u64>> = Vec::with_capacity(nodes.len());
@@ -315,7 +321,7 @@ fn sort_nodes_by_recency(
         let own = last_opened.get(&node.rel_path).copied();
         let effective = match &mut node.kind {
             VaultNodeKind::Folder { children } => {
-                let child_max = sort_nodes_by_recency(children, last_opened);
+                let child_max = sort_nodes(children, order, last_opened);
                 match (own, child_max) {
                     (Some(a), Some(b)) => Some(a.max(b)),
                     (Some(a), None) => Some(a),
@@ -331,31 +337,29 @@ fn sort_nodes_by_recency(
         recencies.push(effective);
     }
 
-    // Build index permutation so we sort nodes using their precomputed effective recencies.
-    let mut order: Vec<usize> = (0..nodes.len()).collect();
-    order.sort_by(|&ia, &ib| {
+    // Build an index permutation using the precomputed effective recencies and the requested order.
+    let mut perm: Vec<usize> = (0..nodes.len()).collect();
+    perm.sort_by(|&ia, &ib| {
         let a = &nodes[ia];
         let b = &nodes[ib];
-        b.is_folder()
-            .cmp(&a.is_folder())
-            .then_with(|| recencies[ib].cmp(&recencies[ia]))
-            .then_with(|| {
-                a.name
-                    .to_ascii_lowercase()
-                    .cmp(&b.name.to_ascii_lowercase())
-            })
-            .then_with(|| a.name.cmp(&b.name))
+        b.is_folder().cmp(&a.is_folder()).then_with(|| match order {
+            LibrarySortOrder::RecentlyOpened => recencies[ib]
+                .cmp(&recencies[ia])
+                .then_with(|| alphabetical_cmp(a, b)),
+            LibrarySortOrder::Alphabetical => alphabetical_cmp(a, b),
+            LibrarySortOrder::AlphabeticalDescending => alphabetical_cmp(b, a),
+        })
     });
 
     // Apply permutation in-place.
     let mut moved = vec![false; nodes.len()];
     for i in 0..nodes.len() {
-        if moved[i] || order[i] == i {
+        if moved[i] || perm[i] == i {
             continue;
         }
         let mut cur = i;
         loop {
-            let next = order[cur];
+            let next = perm[cur];
             moved[cur] = true;
             if next == i {
                 break;
