@@ -4338,9 +4338,15 @@ impl EditorView {
         let default_dir = base_dir
             .clone()
             .unwrap_or_else(|| cx.global::<AppPathsGlobal>().0.default_export_dir());
+        // Images resolve against the note's folder, then the vault root (as in Rendered mode).
+        let vault_root = current_doc_path.as_deref().and_then(|path| {
+            find_vault_containing_path(&cx.global::<AppConfigGlobal>().0, path)
+                .map(|entry| entry.path.clone())
+        });
         let opts = DocxExportOptions {
             title: None,
             base_dir,
+            vault_root,
         };
 
         if let Some(raw_path) = path_arg {

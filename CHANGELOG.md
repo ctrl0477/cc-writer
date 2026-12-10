@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Rendered Markdown shows image previews for standalone `![alt](path)` lines. Paths resolve relative to the note's folder, then the vault root (percent-encoded names such as `%20` work). Missing files show a `MISSING` card, remote URLs show a `WEB` card and are never fetched, and files that cannot be decoded (e.g. SVG) show a text-only card. Cmd+Click opens a local image in the default app.
+- `.docx` export embeds Markdown images (`![alt](path)`) in place. Paths resolve against the note's folder, then the vault root, with the same rules as Rendered mode. Repeated images are stored once. GIF and BMP are embedded alongside PNG and JPEG. Missing, remote, or unsupported images become a visible `[Missing image: …]`, `[Image not embedded …]`, or `[Unsupported image: …]` note at that spot, and the export still succeeds.
 
 ## [0.1.4] - 2026-12-11
 
