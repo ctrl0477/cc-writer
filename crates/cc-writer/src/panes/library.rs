@@ -8,12 +8,14 @@ use crate::ui::{
     SPACE_4, sharp_div, theme_color,
 };
 use crate::vault_store::{AppVaultStore, VaultStoreEvent};
-use ccw_core::vault::{VaultTree, VisibleTreeRow, clamp_pane_width, strip_md_extension};
+use ccw_core::vault::{
+    VaultTree, VisibleTreeRow, clamp_pane_width, is_valid_move_destination, strip_md_extension,
+};
 use ccw_core::vim::StatusMessage;
 use gpui::{
-    Context, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton,
-    MouseDownEvent, PathPromptOptions, Pixels, Point, ScrollHandle, SharedString, Styled, Window,
-    div, prelude::*, px,
+    ClickEvent, Context, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    MouseButton, MouseDownEvent, PathPromptOptions, Pixels, Point, ScrollHandle, SharedString,
+    Styled, Window, div, prelude::*, px,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -91,6 +93,33 @@ struct ContextMenuState {
     position: Point<Pixels>,
     items: Vec<ContextMenuItem>,
     selected_index: usize,
+}
+
+/// Payload carried while dragging a Library entry (note, image asset, or folder).
+#[derive(Debug, Clone)]
+struct LibraryDrag {
+    rel_path: String,
+    name: String,
+}
+
+/// Floating label drawn under the pointer while a Library entry is being dragged.
+struct LibraryDragPreview {
+    label: SharedString,
+}
+
+impl Render for LibraryDragPreview {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<AppTheme>().0.clone();
+        sharp_div()
+            .px(px(SPACE_2))
+            .py(px(SPACE_1))
+            .bg(theme_color(theme.surfaces.modal))
+            .border_1()
+            .border_color(theme_color(theme.borders.focused))
+            .text_size(px(12.0))
+            .text_color(theme_color(theme.text.primary))
+            .child(self.label.clone())
+    }
 }
 
 pub struct LibraryPane {
@@ -850,6 +879,65 @@ impl LibraryPane {
         cx.notify();
     }
 
+    /// Move the dragged entry into `dest_dir` (`""` for the vault root) and keep the tree
+    /// selection, expansion state, and open editor pointed at the moved entry.
+    fn handle_drop(&mut self, payload: &LibraryDrag, dest_dir: &str, cx: &mut Context<Self>) {
+        if !is_valid_move_destination(&payload.rel_path, dest_dir) {
+            return;
+        }
+        let store = cx.global::<AppVaultStore>().0.clone();
+        let res = store.update(cx, |s, cx| s.move_entry(&payload.rel_path, dest_dir, cx));
+        match res {
+            Ok((_old_path, new_path)) => {
+                if let Some(new_rel) = store
+                    .read(cx)
+                    .vault()
+                    .and_then(|v| v.rel_path_of(&new_path))
+                {
+                    self.remap_expanded_dirs(&payload.rel_path, &new_rel);
+                    for anc in VaultTree::ancestor_dirs(&new_rel) {
+                        self.expanded_dirs.insert(anc);
+                    }
+                    let rows = self.visible_rows(cx);
+                    if let Some(idx) = rows.iter().position(|r| r.rel_path == new_rel) {
+                        self.select_row(idx, rows.len());
+                    }
+                }
+                cx.notify();
+                let dest_label = if dest_dir.is_empty() {
+                    "vault root"
+                } else {
+                    dest_dir
+                };
+                cx.emit(LibraryEvent::StatusNotice(StatusMessage::info(format!(
+                    "Moved {} to {dest_label}",
+                    payload.name
+                ))));
+            }
+            Err(err) => {
+                cx.emit(LibraryEvent::StatusNotice(StatusMessage::error(format!(
+                    "Move failed: {err}"
+                ))));
+            }
+        }
+    }
+
+    /// Rebase expanded-folder state from `old_rel` onto `new_rel` after a folder moves.
+    fn remap_expanded_dirs(&mut self, old_rel: &str, new_rel: &str) {
+        let prefix = format!("{old_rel}/");
+        let moved: Vec<String> = self
+            .expanded_dirs
+            .iter()
+            .filter(|d| d.as_str() == old_rel || d.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for dir in moved {
+            self.expanded_dirs.remove(&dir);
+            let suffix = &dir[old_rel.len()..];
+            self.expanded_dirs.insert(format!("{new_rel}{suffix}"));
+        }
+    }
+
     fn activate_row(&mut self, idx: usize, new_window: bool, cx: &mut Context<Self>) {
         let rows = self.visible_rows(cx);
         let Some(row) = rows.get(idx).cloned() else {
@@ -1560,8 +1648,18 @@ impl Render for LibraryPane {
         });
 
         // 4. Scrollable collapsible folder/note tree (or empty state).
+        // Dropping on empty space below the rows moves the entry to the vault root. Rows
+        // handle their own drops first, so this only fires for the background.
         let mut tree_body = div()
             .id("library-tree-scroll")
+            .can_drop(|payload, _window, _cx| {
+                payload
+                    .downcast_ref::<LibraryDrag>()
+                    .is_some_and(|d| is_valid_move_destination(&d.rel_path, ""))
+            })
+            .on_drop(cx.listener(|this, payload: &LibraryDrag, _window, cx| {
+                this.handle_drop(payload, "", cx);
+            }))
             .flex_1()
             .w_full()
             .overflow_y_scroll()
@@ -1673,8 +1771,40 @@ impl Render for LibraryPane {
                     "·"
                 };
 
+                // Folders accept drops directly; notes and assets accept drops into their
+                // containing folder. Invalid targets (self, descendant, same location) are
+                // rejected by `can_drop`, so they get no highlight and the drop is ignored.
+                let drop_dir = if row.is_folder {
+                    row.rel_path.clone()
+                } else {
+                    VaultTree::parent_rel(&row.rel_path)
+                };
+                let drag_payload = LibraryDrag {
+                    rel_path: row.rel_path.clone(),
+                    name: row.display_name.clone(),
+                };
+                let drop_bg = theme_color(theme.surfaces.active);
+                let drop_border = theme_color(theme.borders.focused);
+                let can_drop_dir = drop_dir.clone();
+                let drop_handler_dir = drop_dir.clone();
+
                 let row_el = sharp_div()
                     .id(("library-row", idx))
+                    .on_drag(drag_payload, |payload: &LibraryDrag, _offset, _window, cx| {
+                        let label: SharedString = payload.name.clone().into();
+                        cx.new(|_| LibraryDragPreview { label })
+                    })
+                    .can_drop(move |payload, _window, _cx| {
+                        payload
+                            .downcast_ref::<LibraryDrag>()
+                            .is_some_and(|d| is_valid_move_destination(&d.rel_path, &can_drop_dir))
+                    })
+                    .drag_over::<LibraryDrag>(move |style, _payload, _window, _cx| {
+                        style.bg(drop_bg).border_color(drop_border)
+                    })
+                    .on_drop(cx.listener(move |this, payload: &LibraryDrag, _window, cx| {
+                        this.handle_drop(payload, &drop_handler_dir, cx);
+                    }))
                     .w_full()
                     .pl(px(SPACE_2))
                     .pr(px(SPACE_2))
@@ -1694,12 +1824,17 @@ impl Render for LibraryPane {
                     .gap(px(SPACE_2))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        cx.listener(move |this, _ev: &MouseDownEvent, window, cx| {
                             this.focus_handle.focus(window);
-                            this.activate_row(idx, ev.modifiers.platform, cx);
                             cx.stop_propagation();
                         }),
                     )
+                    // Activate on release so a press-and-drag moves the entry without opening
+                    // it or toggling a folder.
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _window, cx| {
+                        this.activate_row(idx, ev.modifiers().platform, cx);
+                        cx.stop_propagation();
+                    }))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, ev: &MouseDownEvent, window, cx| {

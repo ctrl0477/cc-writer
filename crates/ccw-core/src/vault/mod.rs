@@ -50,7 +50,7 @@ pub use watcher::{
 
 use crate::config::{AppConfig, AppState, LibrarySortOrder, VaultEntry};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
@@ -69,6 +69,10 @@ pub enum VaultError {
     NotFound(String),
     #[error("cannot move folder into itself or a descendant")]
     MoveIntoSelf,
+    #[error(
+        "'{0}' has leftover comments or archives from a removed note; remove them from .ccwriter first"
+    )]
+    MetadataConflict(String),
     #[error("vault '{0}' is already registered")]
     VaultAlreadyRegistered(String),
     #[error("vault '{0}' not found")]
@@ -342,20 +346,13 @@ impl Vault {
             return Err(VaultError::AlreadyExists(new_norm));
         }
 
-        if is_case_only_rename {
-            // macOS APFS is case-insensitive by default; perform a two-step rename.
-            let tmp_name = format!(".ccw-rename-{}", uuid::Uuid::new_v4());
-            let tmp_abs = old_abs.with_file_name(tmp_name);
-            fs::rename(&old_abs, &tmp_abs)?;
-            if let Err(err) = fs::rename(&tmp_abs, &new_abs) {
-                let _ = fs::rename(&tmp_abs, &old_abs);
-                return Err(err.into());
-            }
-        } else {
-            fs::rename(&old_abs, &new_abs)?;
+        // Plan the metadata re-key before touching disk so conflicts abort cleanly.
+        let plan = self.plan_metadata_remap(&old_norm, &new_norm)?;
+        rename_on_disk(&old_abs, &new_abs, is_case_only_rename)?;
+        if let Err(err) = self.apply_metadata_plan(plan) {
+            let _ = rename_on_disk(&new_abs, &old_abs, is_case_only_rename);
+            return Err(err);
         }
-
-        self.migrate_metadata_paths(&old_norm, &new_norm)?;
         Ok(new_abs)
     }
 
@@ -403,8 +400,14 @@ impl Vault {
             return Err(VaultError::AlreadyExists(new_norm));
         }
 
+        // Sidecars (comments, archives, ignores) are keyed by `<doc-key>`, so moving the
+        // `vault.toml` mapping is what carries them along; no sidecar file is rewritten.
+        let plan = self.plan_metadata_remap(&src_norm, &new_norm)?;
         fs::rename(&src_abs, &dest_abs)?;
-        self.migrate_metadata_paths(&src_norm, &new_norm)?;
+        if let Err(err) = self.apply_metadata_plan(plan) {
+            let _ = fs::rename(&dest_abs, &src_abs);
+            return Err(err);
+        }
         Ok(dest_abs)
     }
 
@@ -444,51 +447,110 @@ impl Vault {
         Err(VaultError::NotFound(candidate))
     }
 
-    /// Update `vault.toml` `doc_keys` and `last_opened` when a note or folder moves from
-    /// `old_rel` to `new_rel`.
-    fn migrate_metadata_paths(&self, old_rel: &str, new_rel: &str) -> Result<(), VaultError> {
+    /// Compute the `vault.toml` contents after `old_rel` moves to `new_rel` (a note or folder,
+    /// including every descendant). Returns `None` when no metadata needs to change.
+    ///
+    /// Runs before any file is moved so that a conflict aborts with nothing changed on disk.
+    /// Fails with [`VaultError::MetadataConflict`] when the destination path still owns
+    /// sidecar data (comments, archives, proof ignores) from a note that no longer exists.
+    fn plan_metadata_remap(
+        &self,
+        old_rel: &str,
+        new_rel: &str,
+    ) -> Result<Option<VaultMetadata>, VaultError> {
         if !self.vault_toml_path().exists() {
-            return Ok(());
+            return Ok(None);
         }
-        let mut meta = self.load_metadata()?;
-        let old_prefix = format!("{old_rel}/");
-        let mut moved_doc_keys = Vec::new();
-        let mut moved_last_opened = Vec::new();
+        let meta = self.load_metadata()?;
 
-        for key in meta.doc_keys.keys() {
-            if key == old_rel {
-                moved_doc_keys.push((key.clone(), new_rel.to_string()));
-            } else if let Some(suffix) = key.strip_prefix(&old_prefix) {
-                moved_doc_keys.push((key.clone(), format!("{new_rel}/{suffix}")));
-            }
-        }
-
-        for key in meta.last_opened.keys() {
-            if key == old_rel {
-                moved_last_opened.push((key.clone(), new_rel.to_string()));
-            } else if let Some(suffix) = key.strip_prefix(&old_prefix) {
-                moved_last_opened.push((key.clone(), format!("{new_rel}/{suffix}")));
-            }
-        }
-
+        let moved_doc_keys: Vec<(String, String)> = meta
+            .doc_keys
+            .keys()
+            .filter_map(|k| remap_rel_path(k, old_rel, new_rel).map(|to| (k.clone(), to)))
+            .collect();
+        let moved_last_opened: Vec<(String, String)> = meta
+            .last_opened
+            .keys()
+            .filter_map(|k| remap_rel_path(k, old_rel, new_rel).map(|to| (k.clone(), to)))
+            .collect();
         if moved_doc_keys.is_empty() && moved_last_opened.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
 
-        for (from, to) in moved_doc_keys {
-            if let Some(doc_key) = meta.doc_keys.remove(&from) {
-                meta.doc_keys.insert(to, doc_key);
+        // Entries whose path is not moving but sits on a destination path are stale leftovers
+        // from a note that was deleted or renamed outside the app. Overwriting them is only safe
+        // when no sidecar data still hangs off their <doc-key>.
+        let moved_from: HashSet<&str> = moved_doc_keys.iter().map(|(f, _)| f.as_str()).collect();
+        let targets_lower: HashSet<String> = moved_doc_keys
+            .iter()
+            .map(|(_, t)| t.to_ascii_lowercase())
+            .collect();
+        let displaced: Vec<String> = meta
+            .doc_keys
+            .iter()
+            .filter(|(path, _)| {
+                !moved_from.contains(path.as_str())
+                    && targets_lower.contains(&path.to_ascii_lowercase())
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in &displaced {
+            if let Some(key) = meta.doc_keys.get(path)
+                && self.has_orphan_sidecar_data(key)?
+            {
+                return Err(VaultError::MetadataConflict(path.clone()));
             }
         }
 
-        for (from, to) in moved_last_opened {
-            if let Some(ts) = meta.last_opened.remove(&from) {
-                meta.last_opened.insert(to, ts);
+        let mut next = meta.clone();
+        for (from, _) in &moved_doc_keys {
+            next.doc_keys.remove(from);
+        }
+        for path in &displaced {
+            next.doc_keys.remove(path);
+        }
+        for (from, to) in &moved_doc_keys {
+            if let Some(key) = meta.doc_keys.get(from) {
+                next.doc_keys.insert(to.clone(), key.clone());
             }
         }
 
-        self.save_metadata(&meta)?;
-        Ok(())
+        for (from, _) in &moved_last_opened {
+            next.last_opened.remove(from);
+        }
+        for (from, to) in &moved_last_opened {
+            if let Some(ts) = meta.last_opened.get(from) {
+                next.last_opened.insert(to.clone(), *ts);
+            }
+        }
+
+        Ok(Some(next))
+    }
+
+    /// Persist a plan produced by [`Self::plan_metadata_remap`]. `None` is a no-op.
+    fn apply_metadata_plan(&self, plan: Option<VaultMetadata>) -> Result<(), VaultError> {
+        match plan {
+            Some(meta) => self.save_metadata(&meta),
+            None => Ok(()),
+        }
+    }
+
+    /// `true` when a `<doc-key>` still has comments, archives, or proof ignores on disk.
+    /// Unreadable state counts as data so nothing is ever overwritten by mistake.
+    fn has_orphan_sidecar_data(&self, doc_key: &str) -> Result<bool, VaultError> {
+        if comment_sidecar_path(self, doc_key).exists()
+            || proof_ignores_path(self, doc_key).exists()
+        {
+            return Ok(true);
+        }
+        let archive_dir = doc_archive_dir(self, doc_key);
+        if !archive_dir.exists() {
+            return Ok(false);
+        }
+        Ok(match fs::read_dir(&archive_dir) {
+            Ok(mut entries) => entries.next().is_some(),
+            Err(_) => true,
+        })
     }
 
     fn resolve_rel_dir(&self, parent_rel: &str) -> Result<PathBuf, VaultError> {
@@ -722,6 +784,48 @@ fn validate_entry_name(raw: &str) -> Result<String, VaultError> {
         return Err(VaultError::InvalidName(raw.to_string()));
     }
     Ok(trimmed.to_string())
+}
+
+/// Whether `src_rel` may be moved into the folder `dest_dir_rel` (`""` for the vault root).
+///
+/// Returns `false` for a folder dropped onto itself or any descendant, and for moves that would
+/// leave the entry where it already is (no-op drops). Both arguments are vault-relative POSIX paths.
+pub fn is_valid_move_destination(src_rel: &str, dest_dir_rel: &str) -> bool {
+    let src = src_rel.trim_matches('/');
+    let dest = dest_dir_rel.trim_matches('/');
+    if src.is_empty() {
+        return false;
+    }
+    if dest == src || dest.starts_with(&format!("{src}/")) {
+        return false;
+    }
+    VaultTree::parent_rel(src) != dest
+}
+
+/// If `key` is `old_rel` or lies beneath it, return the same path rebased onto `new_rel`.
+fn remap_rel_path(key: &str, old_rel: &str, new_rel: &str) -> Option<String> {
+    if key == old_rel {
+        return Some(new_rel.to_string());
+    }
+    let suffix = key.strip_prefix(old_rel)?.strip_prefix('/')?;
+    Some(format!("{new_rel}/{suffix}"))
+}
+
+/// Rename `from` to `to` on disk. Case-only renames go through a temporary name because macOS
+/// APFS is case-insensitive by default and a direct rename would be a no-op.
+fn rename_on_disk(from: &Path, to: &Path, case_only: bool) -> Result<(), VaultError> {
+    if !case_only {
+        fs::rename(from, to)?;
+        return Ok(());
+    }
+    let tmp_name = format!(".ccw-rename-{}", uuid::Uuid::new_v4());
+    let tmp_abs = from.with_file_name(tmp_name);
+    fs::rename(from, &tmp_abs)?;
+    if let Err(err) = fs::rename(&tmp_abs, to) {
+        let _ = fs::rename(&tmp_abs, from);
+        return Err(err.into());
+    }
+    Ok(())
 }
 
 fn normalize_rel_path(rel_path: &str) -> Result<String, VaultError> {

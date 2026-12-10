@@ -845,3 +845,148 @@ fn image_assets_are_listed_in_folders_and_rename_keeps_extension() {
     let note = vault.rename_entry("figs/caption.md", "subtitle").unwrap();
     assert!(note.ends_with("figs/subtitle.md"));
 }
+
+#[test]
+fn move_destination_validation_rejects_self_descendant_and_noop_drops() {
+    // Folder into itself or a descendant.
+    assert!(!is_valid_move_destination("chapters", "chapters"));
+    assert!(!is_valid_move_destination("chapters", "chapters/nested"));
+    assert!(!is_valid_move_destination("a/b", "a/b/c/d"));
+    // Already inside that folder (no-op).
+    assert!(!is_valid_move_destination("chapters/intro.md", "chapters"));
+    assert!(!is_valid_move_destination("top.md", ""));
+    // Sibling-prefixed names are not descendants.
+    assert!(is_valid_move_destination("chap", "chapters"));
+    assert!(is_valid_move_destination("chapters/intro.md", "published"));
+    assert!(is_valid_move_destination("chapters/intro.md", ""));
+    assert!(!is_valid_move_destination("chapters", "")); // already at root
+    assert!(is_valid_move_destination("chapters/nested", ""));
+    assert!(is_valid_move_destination("figs/logo.png", "chapters"));
+    // Empty source never moves.
+    assert!(!is_valid_move_destination("", "chapters"));
+}
+
+#[test]
+fn moving_folders_and_notes_carries_comments_archives_and_recency_without_rewriting_sidecars() {
+    let dir = TempDirGuard::new("move_sidecars");
+    let vault = Vault::new(dir.path());
+    vault.create_folder("", "book").unwrap();
+    vault.create_folder("book", "part one").unwrap();
+    vault
+        .create_note("book/part one", "intro", "# Intro")
+        .unwrap();
+    vault.create_folder("", "archive").unwrap();
+
+    let key = vault
+        .get_or_create_doc_key("book/part one/intro.md")
+        .unwrap();
+    let comments = comment_sidecar_path(&vault, &key);
+    fs::create_dir_all(comments.parent().unwrap()).unwrap();
+    fs::write(&comments, "version = 1\n# keep me\n").unwrap();
+    let snapshot_dir = doc_snapshots_dir(&vault, &key);
+    fs::create_dir_all(&snapshot_dir).unwrap();
+    fs::write(snapshot_dir.join("snap.md"), "snapshot body").unwrap();
+    vault
+        .record_last_opened("book/part one/intro.md", 42)
+        .unwrap();
+
+    // Move the whole folder that contains the note.
+    vault.move_entry("book", "archive").unwrap();
+    assert!(!dir.path().join("book").exists());
+    assert_eq!(
+        vault
+            .doc_key_for_path("archive/book/part one/intro.md")
+            .unwrap()
+            .as_deref(),
+        Some(key.as_str())
+    );
+    // Sidecar bytes are untouched and still addressed by the same key.
+    assert_eq!(
+        fs::read_to_string(&comments).unwrap(),
+        "version = 1\n# keep me\n"
+    );
+    assert_eq!(
+        fs::read_to_string(doc_snapshots_dir(&vault, &key).join("snap.md")).unwrap(),
+        "snapshot body"
+    );
+    let meta = vault.load_metadata().unwrap();
+    assert_eq!(
+        meta.last_opened.get("archive/book/part one/intro.md"),
+        Some(&42)
+    );
+    assert!(!meta.last_opened.contains_key("book/part one/intro.md"));
+
+    // Move the note itself to the root; key follows and nothing is orphaned.
+    vault
+        .move_entry("archive/book/part one/intro.md", "")
+        .unwrap();
+    assert_eq!(
+        vault.doc_key_for_path("intro.md").unwrap().as_deref(),
+        Some(key.as_str())
+    );
+    assert!(
+        vault
+            .doc_key_for_path("archive/book/part one/intro.md")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        fs::read_to_string(&comments).unwrap(),
+        "version = 1\n# keep me\n"
+    );
+}
+
+#[test]
+fn move_refuses_destination_with_leftover_sidecar_data_and_changes_nothing() {
+    let dir = TempDirGuard::new("move_conflict");
+    let vault = Vault::new(dir.path());
+    vault.create_folder("", "dest").unwrap();
+    vault.create_note("", "draft", "# Draft").unwrap();
+
+    // A stale key for `dest/draft.md` (file deleted outside the app) still owns comments.
+    let stale_key = vault.get_or_create_doc_key("dest/draft.md").unwrap();
+    let stale_comments = comment_sidecar_path(&vault, &stale_key);
+    fs::create_dir_all(stale_comments.parent().unwrap()).unwrap();
+    fs::write(&stale_comments, "precious").unwrap();
+
+    let moving_key = vault.get_or_create_doc_key("draft.md").unwrap();
+
+    let err = vault.move_entry("draft.md", "dest").unwrap_err();
+    assert!(matches!(err, VaultError::MetadataConflict(ref p) if p == "dest/draft.md"));
+    // Nothing moved and no metadata changed.
+    assert!(dir.path().join("draft.md").exists());
+    assert!(!dir.path().join("dest/draft.md").exists());
+    assert_eq!(
+        vault.doc_key_for_path("draft.md").unwrap().as_deref(),
+        Some(moving_key.as_str())
+    );
+    assert_eq!(fs::read_to_string(&stale_comments).unwrap(), "precious");
+
+    // Same guard protects renames onto a path with leftover sidecar data.
+    let rename_key = vault.get_or_create_doc_key("ghost.md").unwrap();
+    let ghost_comments = comment_sidecar_path(&vault, &rename_key);
+    fs::create_dir_all(ghost_comments.parent().unwrap()).unwrap();
+    fs::write(&ghost_comments, "keep").unwrap();
+    let err = vault.rename_entry("draft.md", "ghost").unwrap_err();
+    assert!(matches!(err, VaultError::MetadataConflict(ref p) if p == "ghost.md"));
+    assert!(dir.path().join("draft.md").exists());
+    assert!(!dir.path().join("ghost.md").exists());
+    assert_eq!(fs::read_to_string(&ghost_comments).unwrap(), "keep");
+}
+
+#[test]
+fn move_replaces_stale_doc_key_that_has_no_sidecar_data() {
+    let dir = TempDirGuard::new("move_stale");
+    let vault = Vault::new(dir.path());
+    vault.create_folder("", "dest").unwrap();
+    vault.create_note("", "draft", "# Draft").unwrap();
+    vault.get_or_create_doc_key("dest/draft.md").unwrap();
+    let moving_key = vault.get_or_create_doc_key("draft.md").unwrap();
+
+    vault.move_entry("draft.md", "dest").unwrap();
+    assert_eq!(
+        vault.doc_key_for_path("dest/draft.md").unwrap().as_deref(),
+        Some(moving_key.as_str())
+    );
+    assert!(vault.doc_key_for_path("draft.md").unwrap().is_none());
+}
