@@ -8,21 +8,26 @@
 //! and zero persistent scrollbars or chrome.
 
 use crate::editor::EditorView;
+use crate::editor::images::ImageRoots;
 use crate::editor::layout::{
-    LayoutContext, LayoutMetrics, LineFocus, RenderedVisual, callout_accent_token,
+    IMAGE_CAPTION_ROW_PX, LayoutContext, LayoutMetrics, LineFocus, RenderedVisual,
+    callout_accent_token,
 };
 use crate::ui::{
     AppConfigGlobal, AppTheme, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_8, resolve_font_family,
     theme_color,
 };
 use ccw_core::markdown::{ActiveReveal, LineKind, TableAlignment, active_focus_range};
+use ccw_core::vault::find_vault_containing_path;
 use ccw_core::vim::{CursorShape, ScrollCommand, VimMode, VisualSelectionPaint};
 use gpui::{
-    App, Bounds, Element, ElementId, ElementInputHandler, Entity, FocusHandle, Font, FontFeatures,
-    FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId,
-    Pixels, Point, ShapedLine, Style, TextAlign, TextRun, Window, WrappedLine, fill, point, px,
-    relative, size,
+    App, Bounds, Corners, Element, ElementId, ElementInputHandler, Entity, FocusHandle, Font,
+    FontFeatures, FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId, IntoElement,
+    LayoutId, Pixels, Point, RenderImage, ShapedLine, Style, TextAlign, TextRun, Window,
+    WrappedLine, fill, point, px, relative, size,
 };
+use std::path::Path;
+use std::sync::Arc;
 
 struct VisibleLinePaint {
     origin_x: f32,
@@ -52,6 +57,8 @@ pub struct EditorCanvasPrepaint {
     visible_table_cells: Vec<VisibleTableCellPaint>,
     visible_labels: Vec<(Point<Pixels>, f32, ShapedLine)>,
     decoration_quads: Vec<(Bounds<Pixels>, Hsla)>,
+    /// Decoded image previews: bounds, picture, and whether to draw it dimmed (grayscale).
+    visible_images: Vec<(Bounds<Pixels>, Arc<RenderImage>, bool)>,
     comment_quads: Vec<(Bounds<Pixels>, Hsla)>,
     search_quads: Vec<(Bounds<Pixels>, Hsla)>,
     selection_quads: Vec<Bounds<Pixels>>,
@@ -179,6 +186,19 @@ impl Element for EditorCanvasElement {
         let focus_handle = self.editor.read(cx).focus_handle.clone();
         let focused = focus_handle.is_focused(window);
 
+        // Relative image paths resolve against the note's folder, then its vault root.
+        let note_path = self.editor.read(cx).buffer.path().map(Path::to_path_buf);
+        let image_roots = ImageRoots {
+            note_dir: note_path
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf),
+            vault_root: note_path.as_deref().and_then(|path| {
+                find_vault_containing_path(&cx.global::<AppConfigGlobal>().0, path)
+                    .map(|entry| entry.path.clone())
+            }),
+        };
+
         self.editor.update(cx, |view, _cx| {
             view.last_bounds = bounds;
             view.last_prose_origin_x = prose_origin_x;
@@ -220,7 +240,11 @@ impl Element for EditorCanvasElement {
                 active_reveal: active_reveal.as_ref(),
             };
 
+            view.layout_cache.set_image_roots(image_roots);
             view.layout_cache.sync(&view.buffer, markdown, metrics);
+            for retired in view.layout_cache.take_retired_images() {
+                let _ = window.drop_image(retired);
+            }
 
             // Shape the cursor paragraph and align scroll when requested (`zz`/`zt`/`zb` or typewriter).
             let cursor_offset = view.buffer.cursor();
@@ -319,6 +343,7 @@ impl Element for EditorCanvasElement {
             let mut decoration_quads: Vec<(Bounds<Pixels>, Hsla)> = Vec::new();
             let mut visible_table_cells: Vec<VisibleTableCellPaint> = Vec::new();
             let mut visible_labels: Vec<(Point<Pixels>, f32, ShapedLine)> = Vec::new();
+            let mut visible_images: Vec<(Bounds<Pixels>, Arc<RenderImage>, bool)> = Vec::new();
 
             let canvas_bg = theme_color(theme.surfaces.canvas);
             let pane_bg = theme_color(theme.surfaces.pane);
@@ -594,13 +619,13 @@ impl Element for EditorCanvasElement {
                     continue;
                 }
 
-                // B3. Standalone 0px framed image card (`![alt](url)`).
+                // B3. Standalone image card (`![alt](url)`): framed preview with caption, or a text-only state.
                 if let RenderedVisual::ImageCard(card) = &entry.rendered_visual {
                     let badge = &card.badge;
                     let title = &card.title;
                     let subtitle = &card.subtitle;
                     let card_y = screen_y + SPACE_1;
-                    let card_h = (para_h - SPACE_2).max(40.0);
+                    let card_h = card.card_h;
                     let border_c = if line_dimmed {
                         dimmed_color
                     } else {
@@ -649,11 +674,35 @@ impl Element for EditorCanvasElement {
                         bar_c,
                     ));
 
-                    // `IMG` tag box with >= 4px inner clearance.
+                    // Picture sits above the caption row, centered in the card.
+                    let caption_y = match &card.preview {
+                        Some(preview) => {
+                            let img_y = card_y + SPACE_2;
+                            let img_x = prose_origin_x + (prose_width - preview.width) * 0.5;
+                            visible_images.push((
+                                Bounds::new(
+                                    point(px(img_x), px(img_y)),
+                                    size(px(preview.width), px(preview.height)),
+                                ),
+                                preview.image.clone(),
+                                line_dimmed,
+                            ));
+                            img_y + preview.height + SPACE_2
+                        }
+                        None => card_y,
+                    };
+                    let has_preview = card.preview.is_some();
+                    let row_h = if has_preview {
+                        IMAGE_CAPTION_ROW_PX
+                    } else {
+                        card_h
+                    };
+
+                    // `IMG`/`MISSING` tag box with >= 4px inner clearance.
                     let badge_w = (f32::from(badge.width) + SPACE_3).max(32.0);
                     let badge_h = 20.0;
                     let badge_x = prose_origin_x + SPACE_3;
-                    let badge_y = card_y + ((card_h - badge_h) * 0.5).round();
+                    let badge_y = caption_y + ((row_h - badge_h) * 0.5).round();
                     decoration_quads.push((
                         Bounds::new(
                             point(px(badge_x), px(badge_y)),
@@ -686,18 +735,32 @@ impl Element for EditorCanvasElement {
                     let bx_text = badge_x + ((badge_w - f32::from(badge.width)) * 0.5).max(SPACE_1);
                     visible_labels.push((point(px(bx_text), px(badge_y)), badge_h, badge.clone()));
 
-                    // Title (alt text) + muted URL/path stacked cleanly on the right.
+                    // Title (alt text) + muted URL/path. With a preview, the path follows the title on the caption row when it fits.
                     let text_x = badge_x + badge_w + SPACE_3;
-                    visible_labels.push((
-                        point(px(text_x), px(card_y + SPACE_1)),
-                        20.0,
-                        title.clone(),
-                    ));
-                    visible_labels.push((
-                        point(px(text_x), px(card_y + SPACE_1 + 18.0)),
-                        16.0,
-                        subtitle.clone(),
-                    ));
+                    if has_preview {
+                        let title_y = caption_y + ((row_h - 20.0) * 0.5).round();
+                        visible_labels.push((point(px(text_x), px(title_y)), 20.0, title.clone()));
+                        let sub_x = text_x + f32::from(title.width) + SPACE_3;
+                        let sub_right = prose_origin_x + prose_width - SPACE_3;
+                        if sub_x + f32::from(subtitle.width) <= sub_right {
+                            visible_labels.push((
+                                point(px(sub_x), px(title_y + 2.0)),
+                                16.0,
+                                subtitle.clone(),
+                            ));
+                        }
+                    } else {
+                        visible_labels.push((
+                            point(px(text_x), px(card_y + SPACE_1)),
+                            20.0,
+                            title.clone(),
+                        ));
+                        visible_labels.push((
+                            point(px(text_x), px(card_y + SPACE_1 + 18.0)),
+                            16.0,
+                            subtitle.clone(),
+                        ));
+                    }
                     continue;
                 }
 
@@ -1365,6 +1428,7 @@ impl Element for EditorCanvasElement {
                 visible_table_cells,
                 visible_labels,
                 decoration_quads,
+                visible_images,
                 comment_quads,
                 search_quads,
                 selection_quads,
@@ -1400,6 +1464,17 @@ impl Element for EditorCanvasElement {
         // 2. Paint block-level Markdown decorations (code blocks, blockquotes, HRs, tables, checkboxes).
         for (quad_bounds, color) in &prepaint.decoration_quads {
             window.paint_quad(fill(*quad_bounds, *color));
+        }
+
+        // 2a. Paint decoded image previews inside standalone image cards (after card frames).
+        for (image_bounds, image, dimmed) in &prepaint.visible_images {
+            let _ = window.paint_image(
+                *image_bounds,
+                Corners::all(px(0.0)),
+                image.clone(),
+                0,
+                *dimmed,
+            );
         }
 
         // 2b. Paint subtle themed comment anchor highlights behind prose (0px corners).

@@ -2,6 +2,7 @@
 //! and `ccw_core::vim::VimEngine`.
 
 pub mod canvas;
+pub mod images;
 pub mod layout;
 
 use crate::editor::canvas::EditorCanvasElement;
@@ -268,6 +269,8 @@ impl EditorView {
             crate::macos::hide_window_chrome(window);
             if !window.is_window_active() {
                 view.flush_save();
+            } else {
+                view.layout_cache.invalidate_image_previews();
             }
         })
         .detach();
@@ -2962,6 +2965,7 @@ impl EditorView {
             CanvasClickAction::MoveCursor { byte_offset } => byte_offset,
             CanvasClickAction::ToggleCheckbox { doc_check_byte } => doc_check_byte,
             CanvasClickAction::OpenLink { .. }
+            | CanvasClickAction::OpenLocalFile { .. }
             | CanvasClickAction::OpenWikiLink { .. }
             | CanvasClickAction::JumpToFootnote { .. } => self.buffer.cursor(),
         }
@@ -3076,6 +3080,31 @@ impl EditorView {
                 self.show_transient_notice(
                     TransientNotice::Status(StatusMessage::error(format!(
                         "Failed to open link: {err}"
+                    ))),
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Open a local file (e.g. an image preview) in the system default app.
+    fn open_local_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        match std::process::Command::new("open").arg(path).spawn() {
+            Ok(_) => {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("file")
+                    .to_string();
+                self.show_transient_notice(
+                    TransientNotice::Status(StatusMessage::info(format!("Opened {name}"))),
+                    cx,
+                );
+            }
+            Err(err) => {
+                self.show_transient_notice(
+                    TransientNotice::Status(StatusMessage::error(format!(
+                        "Failed to open file: {err}"
                     ))),
                     cx,
                 );
@@ -3914,6 +3943,11 @@ impl EditorView {
             CanvasClickAction::OpenLink { url } => {
                 self.clear_mouse_selection_state();
                 self.open_external_url(&url, cx);
+                return;
+            }
+            CanvasClickAction::OpenLocalFile { path } => {
+                self.clear_mouse_selection_state();
+                self.open_local_file(&path, cx);
                 return;
             }
             CanvasClickAction::OpenWikiLink { target } => {

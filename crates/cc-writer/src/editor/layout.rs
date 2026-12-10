@@ -7,6 +7,7 @@
 //! `TextBuffer::line_edits_since`, and per-line style/focus fingerprints ensure
 //! only lines whose style or focus state actually changed are re-shaped.
 
+use crate::editor::images::{ImagePreviewStore, ImageRoots, ImageStatus};
 use crate::ui::{ResolvedFontFamily, SPACE_1, SPACE_2, SPACE_3, SPACE_4, theme_color};
 use ccw_core::buffer::TextBuffer;
 use ccw_core::markdown::{
@@ -17,12 +18,15 @@ use ccw_core::markdown::{
 };
 use ccw_core::proof::{DiagnosticSeverity, ProofDiagnostic};
 use ccw_core::theme::{RgbaColor, Theme};
+use ccw_core::vault::percent_decode_path;
 use gpui::{
-    Font, FontFeatures, FontStyle, FontWeight, Hsla, ShapedLine, SharedString, StrikethroughStyle,
-    TextRun, UnderlineStyle, Window, WrappedLine, px,
+    Font, FontFeatures, FontStyle, FontWeight, Hsla, RenderImage, ShapedLine, SharedString,
+    StrikethroughStyle, TextRun, UnderlineStyle, Window, WrappedLine, px,
 };
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Layout, typography, and theme parameters governing paragraph shaping.
 #[derive(Debug, Clone, PartialEq)]
@@ -119,13 +123,43 @@ pub struct RenderedTableLayout {
     pub dimmed: bool,
 }
 
-/// Boxed payload for a standalone 0px framed image card (`![alt](url)`).
+/// Tallest preview drawn inside a standalone image card; taller images are scaled down.
+pub const IMAGE_PREVIEW_MAX_HEIGHT_PX: f32 = 480.0;
+/// Caption row (badge, alt text, path) under a previewed image.
+pub const IMAGE_CAPTION_ROW_PX: f32 = 28.0;
+/// Card height for text-only states (missing, remote, unreadable images).
+pub const IMAGE_TEXT_CARD_PX: f32 = 44.0;
+
+/// Semantic color for the image card badge.
+#[derive(Clone, Copy)]
+enum ImageBadgeTone {
+    Accent,
+    Warning,
+}
+
+/// Decoded picture and its display size inside a standalone image card.
+#[derive(Clone)]
+pub struct ImagePreviewLayout {
+    pub image: Arc<RenderImage>,
+    /// Displayed width in px (already scaled to fit the prose column).
+    pub width: f32,
+    /// Displayed height in px (already scaled to fit the preview height cap).
+    pub height: f32,
+}
+
+/// Boxed payload for a standalone image card (`![alt](url)`).
 #[derive(Clone)]
 pub struct RenderedImageCard {
     pub badge: ShapedLine,
     pub title: ShapedLine,
     pub subtitle: ShapedLine,
     pub url: String,
+    /// Resolved file on disk when the image exists (Cmd+Click opens it).
+    pub local_path: Option<PathBuf>,
+    /// Decoded preview; `None` for missing, remote, or unreadable images.
+    pub preview: Option<ImagePreviewLayout>,
+    /// Card frame height in px (the paragraph adds 4px of margin above and below).
+    pub card_h: f32,
 }
 
 /// Visual representation of a logical line when cached in [`ParagraphEntry`].
@@ -166,6 +200,8 @@ pub enum CanvasClickAction {
     ToggleCheckbox { doc_check_byte: usize },
     /// Open a link destination URL via `Cmd+Click`.
     OpenLink { url: String },
+    /// Open a resolved local image file in the system default app via `Cmd+Click`.
+    OpenLocalFile { path: PathBuf },
     /// Open a WikiLink note target inside the active vault via `Cmd+Click`.
     OpenWikiLink { target: String },
     /// Jump to a footnote definition `[^label]:` via `Cmd+Click`.
@@ -248,6 +284,8 @@ pub struct ParagraphLayoutCache {
     entries: Vec<ParagraphEntry>,
     /// Cumulative Y offset of each paragraph (`len == entries.len() + 1`).
     prefix_y: Vec<f32>,
+    /// Decoded image previews shared by all standalone image cards.
+    images: ImagePreviewStore,
 }
 
 impl Default for ParagraphLayoutCache {
@@ -265,7 +303,29 @@ impl ParagraphLayoutCache {
             metrics_initialized: false,
             entries: Vec::new(),
             prefix_y: vec![0.0],
+            images: ImagePreviewStore::default(),
         }
+    }
+
+    /// Set the folders used to resolve relative image paths. Image cards are reshaped when they change.
+    pub fn set_image_roots(&mut self, roots: ImageRoots) {
+        if self.images.set_roots(roots) {
+            self.invalidate_image_previews();
+        }
+    }
+
+    /// Mark every standalone image card for reshaping so files added or edited on disk are picked up.
+    pub fn invalidate_image_previews(&mut self) {
+        for entry in &mut self.entries {
+            if matches!(entry.rendered_visual, RenderedVisual::ImageCard(_)) {
+                entry.shaped_initialized = false;
+            }
+        }
+    }
+
+    /// Drain decoded images that were evicted or replaced, so the canvas can release their GPU tiles.
+    pub fn take_retired_images(&mut self) -> Vec<Arc<RenderImage>> {
+        self.images.take_retired()
     }
 
     pub fn line_height_px(&self) -> f32 {
@@ -650,17 +710,72 @@ impl ParagraphLayoutCache {
                     rendered_visual = RenderedVisual::CalloutHeader { kind, label };
                 }
                 RenderedLineContent::ImageBlock { alt, url } => {
-                    let badge_text = "IMG";
+                    let file_name = url
+                        .rsplit('/')
+                        .next()
+                        .map(percent_decode_path)
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| "Image".to_string());
                     let title_text = if alt.trim().is_empty() {
-                        url.rsplit('/').next().unwrap_or("Image").to_string()
+                        file_name
                     } else {
                         alt
                     };
-                    let subtitle_text = url.clone();
-                    let badge_color = if dimmed {
-                        theme_color(self.metrics.theme.text.dimmed_focus)
-                    } else {
-                        theme_color(self.metrics.theme.text.accent)
+                    let status = self.images.status(&url);
+                    let (badge_text, badge_color_token, subtitle_text, local_path, preview) =
+                        match status {
+                            ImageStatus::Ready { decoded, path } => {
+                                let avail_w =
+                                    (self.metrics.wrap_width_px - SPACE_3 * 2.0).max(60.0);
+                                let nat_w = decoded.width.max(1) as f32;
+                                let nat_h = decoded.height.max(1) as f32;
+                                let scale = (avail_w / nat_w)
+                                    .min(IMAGE_PREVIEW_MAX_HEIGHT_PX / nat_h)
+                                    .min(1.0);
+                                let preview = ImagePreviewLayout {
+                                    image: decoded.image,
+                                    width: (nat_w * scale).round().max(1.0),
+                                    height: (nat_h * scale).round().max(1.0),
+                                };
+                                (
+                                    "IMG",
+                                    ImageBadgeTone::Accent,
+                                    url.clone(),
+                                    Some(path),
+                                    Some(preview),
+                                )
+                            }
+                            ImageStatus::Remote => {
+                                ("WEB", ImageBadgeTone::Accent, url.clone(), None, None)
+                            }
+                            ImageStatus::Missing => (
+                                "MISSING",
+                                ImageBadgeTone::Warning,
+                                format!("Not found: {url}"),
+                                None,
+                                None,
+                            ),
+                            ImageStatus::Unreadable { path } => (
+                                "IMG",
+                                ImageBadgeTone::Warning,
+                                format!("Can't preview: {url}"),
+                                Some(path),
+                                None,
+                            ),
+                        };
+                    let card_h = match &preview {
+                        Some(p) => SPACE_2 + p.height + SPACE_2 + IMAGE_CAPTION_ROW_PX + SPACE_2,
+                        None => IMAGE_TEXT_CARD_PX,
+                    };
+                    let badge_color = match badge_color_token {
+                        ImageBadgeTone::Accent if dimmed => {
+                            theme_color(self.metrics.theme.text.dimmed_focus)
+                        }
+                        ImageBadgeTone::Accent => theme_color(self.metrics.theme.text.accent),
+                        ImageBadgeTone::Warning if dimmed => {
+                            theme_color(self.metrics.theme.text.dimmed_focus)
+                        }
+                        ImageBadgeTone::Warning => theme_color(self.metrics.theme.status.warning),
                     };
                     let title_color = if dimmed {
                         theme_color(self.metrics.theme.text.dimmed_focus)
@@ -732,12 +847,15 @@ impl ParagraphLayoutCache {
                         &[sub_run],
                         None,
                     );
-                    new_height = 52.0;
+                    new_height = card_h + SPACE_2;
                     rendered_visual = RenderedVisual::ImageCard(Box::new(RenderedImageCard {
                         badge,
                         title,
                         subtitle,
                         url,
+                        local_path,
+                        preview,
+                        card_h,
                     }));
                 }
                 RenderedLineContent::FrontmatterCollapsed { summary } => {
@@ -1635,12 +1753,17 @@ impl ParagraphLayoutCache {
             };
         }
 
-        // 2b. Standalone rendered image card: Cmd+Click opens image URL, plain click reveals raw syntax.
+        // 2b. Standalone rendered image card: Cmd+Click opens the file (or remote URL); plain click reveals raw syntax.
         if let RenderedVisual::ImageCard(card) = &entry.rendered_visual {
-            if cmd_down && !card.url.is_empty() {
-                return CanvasClickAction::OpenLink {
-                    url: card.url.clone(),
-                };
+            if cmd_down {
+                if let Some(path) = &card.local_path {
+                    return CanvasClickAction::OpenLocalFile { path: path.clone() };
+                }
+                if !card.url.is_empty() {
+                    return CanvasClickAction::OpenLink {
+                        url: card.url.clone(),
+                    };
+                }
             }
             return CanvasClickAction::MoveCursor {
                 byte_offset: line_start,

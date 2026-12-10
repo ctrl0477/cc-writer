@@ -6,6 +6,7 @@ pub mod archive;
 pub mod comments;
 pub mod fuzzy;
 pub mod ignores;
+pub mod images;
 pub mod onboarding;
 pub mod pane;
 pub mod tree;
@@ -30,6 +31,9 @@ pub use fuzzy::{FuzzyFileFinder, FuzzyFileMatch};
 pub use ignores::{
     IGNORES_SIDECAR_VERSION, ProofIgnoresSidecar, load_proof_ignores, proof_ignores_path,
     save_proof_ignores,
+};
+pub use images::{
+    image_path_candidates, is_remote_image_url, percent_decode_path, resolve_local_image,
 };
 pub use onboarding::{ONBOARDING_NOTE_CONTENT, ONBOARDING_NOTE_FILENAME, ONBOARDING_NOTE_NAME};
 pub use pane::{

@@ -1281,6 +1281,7 @@ version = "0.1.4"
 dependencies = [
  "ccw-core",
  "gpui",
+ "image",
  "objc2-app-kit",
  "raw-window-handle",
 ]

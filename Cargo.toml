@@ -34,6 +34,7 @@ nucleo-matcher = "0.3"
 dirs = "6"
 zip = { version = "8.6", default-features = false, features = ["deflate"] }
 gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+image = "0.25"
 raw-window-handle = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }
 
