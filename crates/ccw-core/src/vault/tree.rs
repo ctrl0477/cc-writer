@@ -1,7 +1,9 @@
 //! Recursive `.md` directory tree indexer for a CC Writer vault.
 //!
 //! Hidden files and dot-folders (including `.ccwriter/`, `.git/`, `.DS_Store`)
-//! are never indexed. Folders sort before notes, case-insensitively.
+//! are never indexed. Markdown notes and image assets (see [`is_image_file_name`]) are
+//! listed inside folders; only notes enter the flat note index. Folders sort before
+//! files, case-insensitively.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -10,8 +12,13 @@ use std::path::{Path, PathBuf};
 /// Whether a tree node is a folder or a Markdown note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VaultNodeKind {
-    Folder { children: Vec<VaultNode> },
+    Folder {
+        children: Vec<VaultNode>,
+    },
+    /// Markdown note (`.md`), editable in the text editor.
     Note,
+    /// Image asset (see [`is_image_file_name`]); listed in the tree but never opened as text.
+    Asset,
 }
 
 /// A single folder or `.md` note inside a vault.
@@ -35,6 +42,10 @@ impl VaultNode {
         matches!(self.kind, VaultNodeKind::Note)
     }
 
+    pub fn is_asset(&self) -> bool {
+        matches!(self.kind, VaultNodeKind::Asset)
+    }
+
     /// Display label for the Library UI (strips `.md` extension for notes).
     pub fn display_name(&self) -> &str {
         if self.is_note() {
@@ -47,7 +58,7 @@ impl VaultNode {
     pub fn children(&self) -> &[VaultNode] {
         match &self.kind {
             VaultNodeKind::Folder { children } => children,
-            VaultNodeKind::Note => &[],
+            VaultNodeKind::Note | VaultNodeKind::Asset => &[],
         }
     }
 }
@@ -72,6 +83,8 @@ pub struct VisibleTreeRow {
     pub abs_path: PathBuf,
     pub depth: usize,
     pub is_folder: bool,
+    /// `true` for image assets, which are listed but cannot be opened in the text editor.
+    pub is_asset: bool,
     pub is_expanded: bool,
     pub has_children: bool,
 }
@@ -162,6 +175,7 @@ fn flatten_nodes(
                     abs_path: node.abs_path.clone(),
                     depth,
                     is_folder: true,
+                    is_asset: false,
                     is_expanded,
                     has_children: !children.is_empty(),
                 });
@@ -169,7 +183,7 @@ fn flatten_nodes(
                     flatten_nodes(children, depth + 1, expanded_dirs, out);
                 }
             }
-            VaultNodeKind::Note => {
+            VaultNodeKind::Note | VaultNodeKind::Asset => {
                 out.push(VisibleTreeRow {
                     name: node.name.clone(),
                     display_name: node.display_name().to_string(),
@@ -177,6 +191,7 @@ fn flatten_nodes(
                     abs_path: node.abs_path.clone(),
                     depth,
                     is_folder: false,
+                    is_asset: node.is_asset(),
                     is_expanded: false,
                     has_children: false,
                 });
@@ -263,6 +278,13 @@ fn scan_dir(
                     abs_path,
                     kind: VaultNodeKind::Note,
                 });
+            } else if is_file && is_image_file_name(name) {
+                nodes.push(VaultNode {
+                    name: name.to_string(),
+                    rel_path,
+                    abs_path,
+                    kind: VaultNodeKind::Asset,
+                });
             }
         }
     }
@@ -301,7 +323,7 @@ fn sort_nodes_by_recency(
                     (None, None) => None,
                 }
             }
-            VaultNodeKind::Note => own,
+            VaultNodeKind::Note | VaultNodeKind::Asset => own,
         };
         if let Some(ts) = effective {
             max_recency = Some(max_recency.map_or(ts, |cur| cur.max(ts)));
@@ -352,6 +374,23 @@ pub fn is_markdown_file_name(name: &str) -> bool {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
+/// Image extensions indexed as Library assets (case-insensitive).
+pub const IMAGE_ASSET_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "avif",
+];
+
+/// Returns true if the filename has an image asset extension (case-insensitive).
+pub fn is_image_file_name(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            IMAGE_ASSET_EXTENSIONS
+                .iter()
+                .any(|known| ext.eq_ignore_ascii_case(known))
+        })
 }
 
 /// Strip a trailing `.md` (case-insensitive) extension for display.

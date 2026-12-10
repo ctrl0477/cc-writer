@@ -392,7 +392,7 @@ impl LibraryPane {
         let Some(row) = rows.get(self.selected_index) else {
             return;
         };
-        let initial = if row.is_folder {
+        let initial = if row.is_folder || row.is_asset {
             row.name.clone()
         } else {
             strip_md_extension(&row.name).to_string()
@@ -421,7 +421,7 @@ impl LibraryPane {
         } else {
             VaultTree::parent_rel(&row.rel_path)
         };
-        let initial_name = if row.is_folder {
+        let initial_name = if row.is_folder || row.is_asset {
             row.name.clone()
         } else {
             strip_md_extension(&row.name).to_string()
@@ -863,12 +863,23 @@ impl LibraryPane {
             } else {
                 self.expand_folder_and_record(&row.rel_path, cx);
             }
+        } else if row.is_asset {
+            self.notice_asset_not_openable(&row, cx);
         } else {
             cx.emit(LibraryEvent::OpenNote {
                 path: row.abs_path,
                 new_window,
             });
         }
+    }
+
+    /// Image assets are listed for organization only; they are never sent to the text editor.
+    fn notice_asset_not_openable(&self, row: &VisibleTreeRow, cx: &mut Context<Self>) {
+        cx.emit(LibraryEvent::StatusNotice(StatusMessage::info(format!(
+            "{} is an image asset; only Markdown notes open in the editor",
+            row.name
+        ))));
+        cx.notify();
     }
 
     fn handle_inline_prompt_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -1114,7 +1125,7 @@ impl LibraryPane {
             if let Some((row_idx, _)) = rows
                 .iter()
                 .enumerate()
-                .filter(|(_, r)| !r.is_folder)
+                .filter(|(_, r)| !r.is_folder && !r.is_asset)
                 .nth(note_idx)
             {
                 self.activate_row(row_idx, false, cx);
@@ -1160,6 +1171,9 @@ impl LibraryPane {
                             self.select_row(self.selected_index + 1, count);
                             cx.notify();
                         }
+                    } else if row.is_asset {
+                        let row = row.clone();
+                        self.notice_asset_not_openable(&row, cx);
                     } else {
                         cx.emit(LibraryEvent::OpenNote {
                             path: row.abs_path.clone(),
@@ -1190,6 +1204,7 @@ impl LibraryPane {
             ("o", false, false) => {
                 if let Some(row) = rows.get(self.selected_index)
                     && !row.is_folder
+                    && !row.is_asset
                 {
                     cx.emit(LibraryEvent::OpenNote {
                         path: row.abs_path.clone(),
@@ -1624,6 +1639,8 @@ impl Render for LibraryPane {
                     } else {
                         String::new()
                     }
+                } else if row.is_asset {
+                    String::new()
                 } else {
                     note_num += 1;
                     if note_num <= 9 {
@@ -1650,6 +1667,8 @@ impl Render for LibraryPane {
                 };
                 let glyph = if row.is_folder {
                     if row.is_expanded { "▾" } else { "▸" }
+                } else if row.is_asset {
+                    "▪"
                 } else {
                     "·"
                 };

@@ -37,8 +37,8 @@ pub use pane::{
     PaneController, PaneEffect, PaneEvent, PaneSide, PaneVisibility, RightTab, clamp_pane_width,
 };
 pub use tree::{
-    NoteEntry, VaultNode, VaultNodeKind, VaultTree, VisibleTreeRow, is_markdown_file_name,
-    strip_md_extension,
+    NoteEntry, VaultNode, VaultNodeKind, VaultTree, VisibleTreeRow, is_image_file_name,
+    is_markdown_file_name, strip_md_extension,
 };
 pub use watcher::{
     AsyncEventReceiver, VaultWatchEvent, VaultWatcher, classify_notify_event, is_ignored_vault_path,
@@ -298,7 +298,19 @@ impl Vault {
         let is_file = old_abs.is_file();
 
         let clean_new = validate_entry_name(new_name)?;
-        let final_name = if is_file && !is_markdown_file_name(&clean_new) {
+        // Notes always keep a `.md` extension; image assets keep an image extension so a
+        // rename never turns `photo.png` into `photo.png.md` (or drops the type entirely).
+        let final_name = if is_file && is_image_file_name(&old_norm) {
+            if is_image_file_name(&clean_new) {
+                clean_new
+            } else {
+                let old_ext = Path::new(&old_norm)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or_default();
+                format!("{clean_new}.{old_ext}")
+            }
+        } else if is_file && !is_markdown_file_name(&clean_new) {
             format!("{clean_new}.md")
         } else {
             clean_new

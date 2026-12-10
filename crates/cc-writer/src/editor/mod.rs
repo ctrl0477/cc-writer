@@ -51,11 +51,11 @@ use ccw_core::theme::Theme;
 use ccw_core::vault::{
     ArchiveIndex, DocumentComments, PaneController, PaneEffect, PaneEvent, PaneSide, RightTab,
     Vault, VaultTree, clone_snapshot_to_new_file, default_line_anchor_range, delete_snapshot,
-    delete_snippet, find_vault_containing_path, load_archive_index, load_comments_sidecar,
-    load_proof_ignores, read_snapshot_content, read_snippet_content, rename_snapshot_label,
-    rename_snippet_label, resolve_relative_vault_target, restore_snapshot_to_buffer,
-    save_comments_sidecar, save_file_snapshot, save_proof_ignores, save_selection_snippet,
-    strip_md_extension,
+    delete_snippet, find_vault_containing_path, is_markdown_file_name, load_archive_index,
+    load_comments_sidecar, load_proof_ignores, read_snapshot_content, read_snippet_content,
+    rename_snapshot_label, rename_snippet_label, resolve_relative_vault_target,
+    restore_snapshot_to_buffer, save_comments_sidecar, save_file_snapshot, save_proof_ignores,
+    save_selection_snippet, strip_md_extension,
 };
 use ccw_core::vim::{
     ExCommand, KeyCode, KeyInput, Modifiers, MotionLayout, ScrollCommand, StatusMessage, VimConfig,
@@ -305,6 +305,20 @@ impl EditorView {
             window,
             |this, _pane, event, window, cx| match event {
                 LibraryEvent::OpenNote { path, new_window } => {
+                    // Only Markdown notes are loaded as text; binary assets (images) never are.
+                    if !path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(is_markdown_file_name)
+                    {
+                        this.show_transient_notice(
+                            TransientNotice::Status(StatusMessage::info(
+                                "Only Markdown notes open in the editor",
+                            )),
+                            cx,
+                        );
+                        return;
+                    }
                     if *new_window {
                         let vault_store = cx.global::<AppVaultStore>().0.clone();
                         vault_store.update(cx, |s, cx| s.record_opened_path(path, cx));

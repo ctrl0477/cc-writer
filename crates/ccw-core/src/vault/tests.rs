@@ -84,6 +84,7 @@ fn vault_tree_ignores_hidden_and_non_markdown_and_sorts_predictably() {
     fs::write(dir.path().join(".git/README.md"), "hidden").unwrap();
     fs::write(dir.path().join(".DS_Store"), "junk").unwrap();
     fs::write(dir.path().join("image.png"), "binary").unwrap();
+    fs::write(dir.path().join("README.txt"), "not indexed").unwrap();
 
     vault.create_folder("", "Beta").unwrap();
     vault.create_folder("", "alpha").unwrap();
@@ -94,15 +95,24 @@ fn vault_tree_ignores_hidden_and_non_markdown_and_sorts_predictably() {
 
     let tree = vault.scan_tree().unwrap();
     let top_names: Vec<&str> = tree.nodes.iter().map(|n| n.name.as_str()).collect();
-    assert_eq!(top_names, vec!["alpha", "Beta", "Apple.MD", "zeta.md"]);
+    assert_eq!(
+        top_names,
+        vec!["alpha", "Beta", "Apple.MD", "image.png", "zeta.md"]
+    );
 
+    // Image assets are listed in the tree but never enter the note index.
     let all_rels: Vec<&str> = tree.all_notes.iter().map(|n| n.rel_path.as_str()).collect();
     assert_eq!(all_rels, vec!["alpha/chapter1.md", "Apple.MD", "zeta.md"]);
 
     // Flatten with collapsed dirs shows only top-level rows.
     let mut expanded = HashSet::new();
     let collapsed_rows = tree.flatten_visible(&expanded);
-    assert_eq!(collapsed_rows.len(), 4);
+    assert_eq!(collapsed_rows.len(), 5);
+    let image_row = collapsed_rows
+        .iter()
+        .find(|r| r.rel_path == "image.png")
+        .unwrap();
+    assert!(image_row.is_asset && !image_row.is_folder);
 
     // Expanding `alpha` reveals `empty_sub` and `chapter1.md`.
     expanded.insert("alpha".to_string());
@@ -119,6 +129,7 @@ fn vault_tree_ignores_hidden_and_non_markdown_and_sorts_predictably() {
             ("alpha/chapter1.md", 1),
             ("Beta", 0),
             ("Apple.MD", 0),
+            ("image.png", 0),
             ("zeta.md", 0),
         ]
     );
@@ -711,4 +722,46 @@ fn vault_tree_sorts_folders_subfolders_and_notes_by_recency_and_migrates_metadat
     let meta = vault.load_metadata().unwrap();
     assert_eq!(meta.last_opened.get("gamma/sub_b/two.md"), Some(&300));
     assert!(!meta.last_opened.contains_key("alpha/sub_b/two.md"));
+}
+
+#[test]
+fn image_assets_are_listed_in_folders_and_rename_keeps_extension() {
+    let dir = TempDirGuard::new("assets");
+    let vault = Vault::new(dir.path());
+    vault.create_folder("", "figs").unwrap();
+    fs::write(
+        dir.path().join("figs/Diagram.PNG"),
+        [0x89, 0x50, 0x4e, 0x47],
+    )
+    .unwrap();
+    fs::write(dir.path().join("figs/logo.svg"), "<svg/>").unwrap();
+    vault.create_note("figs", "caption", "# Caption").unwrap();
+
+    let tree = vault.scan_tree().unwrap();
+    assert!(tree.all_notes.iter().all(|n| n.rel_path.ends_with(".md")));
+    let folder = &tree.nodes[0];
+    let kids: Vec<(&str, bool)> = folder
+        .children()
+        .iter()
+        .map(|c| (c.name.as_str(), c.is_asset()))
+        .collect();
+    assert_eq!(
+        kids,
+        vec![
+            ("caption.md", false),
+            ("Diagram.PNG", true),
+            ("logo.svg", true)
+        ]
+    );
+
+    // Renaming an asset without an extension keeps its image type (no `.md` appended).
+    let renamed = vault.rename_entry("figs/Diagram.PNG", "chart").unwrap();
+    assert!(renamed.ends_with("figs/chart.PNG"));
+    assert!(renamed.is_file());
+    // A new image extension is accepted as-is.
+    let renamed = vault.rename_entry("figs/chart.PNG", "chart2.jpg").unwrap();
+    assert!(renamed.ends_with("figs/chart2.jpg"));
+    // Notes still get `.md` appended.
+    let note = vault.rename_entry("figs/caption.md", "subtitle").unwrap();
+    assert!(note.ends_with("figs/subtitle.md"));
 }
