@@ -36,6 +36,10 @@ brew install --cask ctrl0477/tap/cc-writer
 
 MIT
 
-## Disclaimer
+## Disclaimers
 
+### Homebrew Installs
 Because CC Writer is not notarized with Apple, installing it via Homebrew automatically removes the macOS Gatekeeper quarantine attribute (`com.apple.quarantine`) during installation so the app can open without a Gatekeeper warning.
+
+### AI Usage
+This repository is AI-generated, and I will continue using AI for ongoing maintenance and development. While I test the application myself, I am not responsible for any damages resulting from installing or using it, including data loss.
