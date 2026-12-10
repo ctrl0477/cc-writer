@@ -214,8 +214,7 @@ impl LibraryPane {
     }
 
     fn update_interaction_lock(&self, cx: &mut Context<Self>) {
-        let locked =
-            self.vault_dropdown_open || self.inline_prompt.is_some() || self.context_menu.is_some();
+        let locked = self.vault_dropdown_open || self.inline_prompt.is_some();
         cx.emit(LibraryEvent::InteractionLockChanged(locked));
     }
 
