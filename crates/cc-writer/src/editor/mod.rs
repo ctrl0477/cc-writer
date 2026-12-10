@@ -1257,10 +1257,39 @@ impl EditorView {
         self.right_pane.is_visible() && self.tools_pane.read(cx).active_tab() == RightTab::Stats
     }
 
+    /// Carry Proof ignores across edits made since the cached report so an ignored
+    /// suggestion stays suppressed when typing changes its surrounding context.
+    fn sync_proof_ignores_with_buffer(&mut self, cx: &mut Context<Self>) {
+        let revision = self.buffer.revision();
+        if self.proof_report.revision == revision {
+            return;
+        }
+        if self.proof_ignored.is_empty() && self.proof_report.ignored_diagnostics.is_empty() {
+            self.proof_report.revision = revision;
+            return;
+        }
+        let Some(edits) = self.buffer.byte_edits_since(self.proof_report.revision) else {
+            return;
+        };
+        let text = self.buffer.text();
+        let changed =
+            self.proof_report
+                .remap_ignored_for_edits(&mut self.proof_ignored, &text, &edits);
+        self.proof_report.revision = revision;
+        if changed && let Ok((vault, _rel, doc_key)) = self.ensure_doc_vault_and_key(cx) {
+            let _ = save_proof_ignores(&vault, &doc_key, &self.proof_ignored);
+        }
+        let updated = self.proof_report.clone();
+        self.tools_pane.update(cx, |pane, cx| {
+            pane.set_proof_report(updated, cx);
+        });
+    }
+
     /// Schedule debounced background Harper proofing (zero UI-thread blocking,
     /// generation-cancelled on every edit, deferred when neither inline underlines
     /// nor the Proof tab are active to maximize battery life in Focus & Low Power Mode).
     pub fn schedule_proof(&mut self, immediate: bool, cx: &mut Context<Self>) {
+        self.sync_proof_ignores_with_buffer(cx);
         let generation = self.proof_generation.fetch_add(1, Ordering::Relaxed) + 1;
         self.proof_task = None;
 
@@ -1450,6 +1479,7 @@ impl EditorView {
         let line_delta = new_newlines - old_newlines;
 
         let _ = self.vim.enter_normal_mode(&mut self.buffer);
+        self.sync_proof_ignores_with_buffer(cx);
         self.buffer.end_edit_group();
         self.buffer.replace_range(edit_range.clone(), &replacement);
         self.buffer.end_edit_group();
@@ -1459,6 +1489,7 @@ impl EditorView {
 
         self.proof_report
             .apply_byte_edit(edit_range, replacement.len(), line_delta);
+        self.proof_report.revision = self.buffer.revision();
         let updated_report = self.proof_report.clone();
         self.tools_pane.update(cx, |pane, cx| {
             pane.set_proof_report(updated_report, cx);
@@ -1494,6 +1525,7 @@ impl EditorView {
         let new_newlines = replacement.bytes().filter(|&b| b == b'\n').count() as isize;
         let line_delta = new_newlines - old_newlines;
 
+        self.sync_proof_ignores_with_buffer(cx);
         self.buffer.end_edit_group();
         self.buffer.replace_range(edit_range.clone(), &replacement);
         self.buffer.end_edit_group();
@@ -1507,6 +1539,7 @@ impl EditorView {
 
         self.proof_report
             .apply_byte_edit(edit_range, replacement.len(), line_delta);
+        self.proof_report.revision = self.buffer.revision();
         let updated_report = self.proof_report.clone();
         self.tools_pane.update(cx, |pane, cx| {
             pane.set_proof_report(updated_report, cx);
