@@ -42,4 +42,4 @@ MIT
 Because CC Writer is not notarized with Apple, installing it via Homebrew automatically removes the macOS Gatekeeper quarantine attribute (`com.apple.quarantine`) during installation so the app can open without a Gatekeeper warning.
 
 ### AI Usage
-This repository is AI-generated, and I will continue using AI for ongoing maintenance and development. While I test the application myself, I am not responsible for any damages resulting from installing or using it, including data loss.
+This project is AI-generated, and AI will continue being utilised for maintenance and development. It is not intended for production environments or critical tasks. While I test it myself, I am not responsible for any damages resulting from installing or using it, including data loss.
