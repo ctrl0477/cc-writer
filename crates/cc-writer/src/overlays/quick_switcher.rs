@@ -116,6 +116,16 @@ impl QuickSwitcherModal {
                     cx.emit(QuickSwitcherEvent::Dismiss);
                     cx.stop_propagation();
                 }
+                "j" => {
+                    self.move_selection(1);
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+                "k" => {
+                    self.move_selection(-1);
+                    cx.notify();
+                    cx.stop_propagation();
+                }
                 _ => {}
             }
             return;
@@ -128,11 +138,11 @@ impl QuickSwitcherModal {
             ("enter", _, shift) => {
                 self.confirm_selection(shift, cx);
             }
-            ("down", _, _) | ("j", true, _) | ("n", true, _) => {
+            ("down", _, _) | ("n", true, _) => {
                 self.move_selection(1);
                 cx.notify();
             }
-            ("up", _, _) | ("k", true, _) | ("p", true, _) => {
+            ("up", _, _) | ("p", true, _) => {
                 self.move_selection(-1);
                 cx.notify();
             }
@@ -376,7 +386,7 @@ impl Render for QuickSwitcherModal {
             .justify_between()
             .text_size(px(11.0))
             .text_color(theme_color(theme.text.muted))
-            .child("↑↓ / ^J^K move · ↵ open · ⇧↵ new window")
+            .child("↑↓ / ⌘J⌘K move · ↵ open · ⇧↵ new window")
             .child("Esc close");
 
         let modal_box = sharp_div()

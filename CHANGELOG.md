@@ -7,11 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
 ### Added
 - Drag and drop in the Library to move notes, image assets, and folders. Drop onto a folder to move into it, onto a note or image to move into its folder, or onto empty space to move to the vault root. Comments, archives, and proof ignores follow the moved note or folder. Folders can't be dropped into themselves or their descendants, and no-op drops are ignored. If the open note moves, the editor follows it.
 - Settings → Vaults → Library → Sort Order controls how the Library orders folders, subfolders, and notes: Recently Opened (default, unchanged), Alphabetical (A–Z), or Alphabetical (Z–A). Folders still list before notes, and the choice applies to every open window immediately.
 - Rendered Markdown shows image previews for standalone `![alt](path)` lines. Paths resolve relative to the note's folder, then the vault root (percent-encoded names such as `%20` work). Missing files show a `MISSING` card, remote URLs show a `WEB` card and are never fetched, and files that cannot be decoded (e.g. SVG) show a text-only card. Cmd+Click opens a local image in the default app.
 - `.docx` export embeds Markdown images (`![alt](path)`) in place. Paths resolve against the note's folder, then the vault root, with the same rules as Rendered mode. Repeated images are stored once. GIF and BMP are embedded alongside PNG and JPEG. Missing, remote, or unsupported images become a visible `[Missing image: …]`, `[Image not embedded …]`, or `[Unsupported image: …]` note at that spot, and the export still succeeds.
+
+### Changed
+- Quick Switcher (`Cmd+P`) vim navigation moved from `Ctrl+J` / `Ctrl+K` to `Cmd+J` / `Cmd+K`. `Ctrl+N` / `Ctrl+P` still move down and up.
 
 ## [0.1.4] - 2026-12-11
 
@@ -48,7 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unified Settings (`Cmd+,` / `:settings`) with built-in `One Dark`, `One Light`, and `Bamboo` themes and custom TOML theme support.
 - Native macOS `.app` bundler (`ccw-bundle`) with Markdown file type associations and ad-hoc signing.
 
-[Unreleased]: https://github.com/ctrl0477/cc-writer/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/ctrl0477/cc-writer/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/ctrl0477/cc-writer/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/ctrl0477/cc-writer/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/ctrl0477/cc-writer/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/ctrl0477/cc-writer/compare/v0.1.1...v0.1.2
