@@ -813,19 +813,35 @@ impl MarkdownDocument {
                     if delim_len > 0 && doc_range.len() >= delim_len * 2 {
                         let open_end = doc_range.start + delim_len;
                         let close_start = doc_range.end - delim_len;
+                        // CommonMark: one space on each side is padding (not content) when the
+                        // span both starts and ends with a space and is not entirely spaces.
+                        let (content_start, content_end) =
+                            inline_code_content_bounds(&text[open_end..close_start], open_end);
                         doc_spans.push((
-                            doc_range.start..open_end,
+                            doc_range.start..content_start,
                             StyleFlags::INLINE_CODE | StyleFlags::SYNTAX_MARKER,
                         ));
-                        if open_end < close_start {
-                            doc_spans.push((open_end..close_start, StyleFlags::INLINE_CODE));
+                        if content_start < content_end {
+                            doc_spans.push((content_start..content_end, StyleFlags::INLINE_CODE));
                         }
                         doc_spans.push((
-                            close_start..doc_range.end,
+                            content_end..doc_range.end,
                             StyleFlags::INLINE_CODE | StyleFlags::SYNTAX_MARKER,
                         ));
                     } else if !doc_range.is_empty() {
                         doc_spans.push((doc_range, StyleFlags::INLINE_CODE));
+                    }
+                }
+                Event::HardBreak => {
+                    // Hard break markers (`\` or 2+ trailing spaces) are syntax, not text.
+                    let line_rel = &text[doc_range.clone()];
+                    let mut marker_end =
+                        doc_range.start + line_rel.find('\n').unwrap_or(line_rel.len());
+                    if marker_end > doc_range.start && text.as_bytes()[marker_end - 1] == b'\r' {
+                        marker_end -= 1;
+                    }
+                    if marker_end > doc_range.start {
+                        doc_spans.push((doc_range.start..marker_end, StyleFlags::SYNTAX_MARKER));
                     }
                 }
                 Event::Start(Tag::Link {
@@ -3388,6 +3404,7 @@ fn project_table_cell(
                 flags |= StyleFlags::BOLD;
             }
             let slice = &line_str[s..e];
+            let decode_entities = entities_decodable(flags, LineKind::TableRow);
             // Per GFM table spec, `\|` unescapes to `|` everywhere in a cell (including code spans).
             if slice.contains("\\|") {
                 let mut pos = s;
@@ -3416,30 +3433,30 @@ fn project_table_cell(
                             && line_str.is_char_boundary(chunk_start)
                             && line_str.is_char_boundary(pos)
                         {
-                            let d_start = display_text.len();
-                            display_text.push_str(&line_str[chunk_start..pos]);
-                            let d_end = display_text.len();
-                            push_styled_run(&mut out_runs, d_start, d_end, flags);
-                            segments.push(OffsetSegment {
-                                raw_start: chunk_start,
-                                raw_end: pos,
-                                display_start: d_start,
-                                display_end: d_end,
-                            });
+                            push_cell_text_chunk(
+                                line_str,
+                                chunk_start,
+                                pos,
+                                flags,
+                                decode_entities,
+                                &mut display_text,
+                                &mut out_runs,
+                                &mut segments,
+                            );
                         }
                     }
                 }
             } else {
-                let d_start = display_text.len();
-                display_text.push_str(slice);
-                let d_end = display_text.len();
-                push_styled_run(&mut out_runs, d_start, d_end, flags);
-                segments.push(OffsetSegment {
-                    raw_start: s,
-                    raw_end: e,
-                    display_start: d_start,
-                    display_end: d_end,
-                });
+                push_cell_text_chunk(
+                    line_str,
+                    s,
+                    e,
+                    flags,
+                    decode_entities,
+                    &mut display_text,
+                    &mut out_runs,
+                    &mut segments,
+                );
             }
         }
     }
@@ -3691,6 +3708,203 @@ fn count_indent_cols(bytes: &[u8]) -> usize {
     cols
 }
 
+/// Absolute content bounds of an inline code span (`content` is the raw text between delimiters,
+/// starting at document byte `base`). CommonMark strips one space from each side when both are
+/// present and the span is not entirely spaces; those spaces are syntax, not visible code.
+fn inline_code_content_bounds(content: &str, base: usize) -> (usize, usize) {
+    let padded = content.len() >= 2
+        && content.starts_with(' ')
+        && content.ends_with(' ')
+        && content.bytes().any(|b| b != b' ');
+    if padded {
+        (base + 1, base + content.len() - 1)
+    } else {
+        (base, base + content.len())
+    }
+}
+
+/// Length in bytes of a syntactically valid character reference (`&amp;`, `&#65;`, `&#x41;`)
+/// starting at `bytes[0]`, including the trailing `;`.
+fn entity_ref_len(bytes: &[u8]) -> Option<usize> {
+    if bytes.first() != Some(&b'&') {
+        return None;
+    }
+    let rest = &bytes[1..];
+    let semi = rest.iter().take(34).position(|&b| b == b';')?;
+    let body = &rest[..semi];
+    let valid = if let Some(num) = body.strip_prefix(b"#") {
+        match num.strip_prefix(b"x").or_else(|| num.strip_prefix(b"X")) {
+            Some(hex) => (1..=6).contains(&hex.len()) && hex.iter().all(u8::is_ascii_hexdigit),
+            None => (1..=7).contains(&num.len()) && num.iter().all(u8::is_ascii_digit),
+        }
+    } else {
+        (2..=32).contains(&body.len())
+            && body[0].is_ascii_alphabetic()
+            && body.iter().all(u8::is_ascii_alphanumeric)
+    };
+    valid.then_some(semi + 2)
+}
+
+/// Decode a single character reference per CommonMark §2.5.
+///
+/// Numeric references (`&#65;`, `&#x41;`) are decoded directly; named HTML5 entities (`&amp;`,
+/// `&copy;`) delegate to `pulldown_cmark` wrapped in sentinel characters so whitespace entities
+/// (such as `&Tab;`) are never trimmed. Returns `None` for unknown names or line-break entities
+/// (`\n`/`\r`), which would break single-line layout.
+fn decode_entity(raw: &str) -> Option<String> {
+    let body = raw.strip_prefix('&')?.strip_suffix(';')?;
+    if let Some(num) = body.strip_prefix('#') {
+        let code_point = if let Some(hex) = num.strip_prefix('x').or_else(|| num.strip_prefix('X'))
+        {
+            u32::from_str_radix(hex, 16).ok()?
+        } else {
+            num.parse::<u32>().ok()?
+        };
+        let ch = if code_point == 0 {
+            '\u{FFFD}'
+        } else {
+            char::from_u32(code_point).unwrap_or('\u{FFFD}')
+        };
+        if matches!(ch, '\n' | '\r') {
+            return None;
+        }
+        return Some(ch.to_string());
+    }
+
+    let wrapped = format!("a{raw}a");
+    let mut out = String::with_capacity(8);
+    for event in Parser::new(&wrapped) {
+        match event {
+            Event::Text(t) => out.push_str(&t),
+            Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph) => {}
+            _ => return None,
+        }
+    }
+    let decoded = out.strip_prefix('a')?.strip_suffix('a')?;
+    if decoded.is_empty() || decoded == raw || decoded.contains(['\n', '\r']) {
+        return None;
+    }
+    Some(decoded.to_string())
+}
+
+/// A `&` preceded by an odd number of backslashes is an escaped literal, not a reference.
+fn is_escaped_at(bytes: &[u8], pos: usize) -> bool {
+    bytes[..pos]
+        .iter()
+        .rev()
+        .take_while(|&&b| b == b'\\')
+        .count()
+        % 2
+        == 1
+}
+
+fn push_plain_display_segment(
+    line: &str,
+    start: usize,
+    end: usize,
+    display: &mut String,
+    segments: &mut Vec<OffsetSegment>,
+) {
+    if start >= end {
+        return;
+    }
+    let d_start = display.len();
+    display.push_str(&line[start..end]);
+    segments.push(OffsetSegment {
+        raw_start: start,
+        raw_end: end,
+        display_start: d_start,
+        display_end: display.len(),
+    });
+}
+
+/// Append `line[s..e]` to `display`, replacing character references (`&amp;`) with the characters
+/// they encode and recording offset segments so raw/display mapping stays exact.
+fn push_decoded_entities(
+    line: &str,
+    s: usize,
+    e: usize,
+    display: &mut String,
+    segments: &mut Vec<OffsetSegment>,
+) {
+    let bytes = line.as_bytes();
+    let mut pos = s;
+    let mut plain_start = s;
+    while pos < e {
+        if bytes[pos] == b'&'
+            && !is_escaped_at(bytes, pos)
+            && let Some(len) = entity_ref_len(&bytes[pos..e])
+            && let Some(decoded) = decode_entity(&line[pos..pos + len])
+        {
+            push_plain_display_segment(line, plain_start, pos, display, segments);
+            let d_start = display.len();
+            display.push_str(&decoded);
+            segments.push(OffsetSegment {
+                raw_start: pos,
+                raw_end: pos + len,
+                display_start: d_start,
+                display_end: display.len(),
+            });
+            pos += len;
+            plain_start = pos;
+            continue;
+        }
+        pos += 1;
+    }
+    push_plain_display_segment(line, plain_start, e, display, segments);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_cell_text_chunk(
+    line_str: &str,
+    start: usize,
+    end: usize,
+    flags: StyleFlags,
+    decode_entities: bool,
+    display_text: &mut String,
+    out_runs: &mut Vec<StyledRun>,
+    segments: &mut Vec<OffsetSegment>,
+) {
+    let d_start = display_text.len();
+    let slice = &line_str[start..end];
+    if decode_entities && slice.contains('&') {
+        push_decoded_entities(line_str, start, end, display_text, segments);
+    } else {
+        display_text.push_str(slice);
+        segments.push(OffsetSegment {
+            raw_start: start,
+            raw_end: end,
+            display_start: d_start,
+            display_end: display_text.len(),
+        });
+    }
+    let d_end = display_text.len();
+    push_styled_run(out_runs, d_start, d_end, flags);
+}
+
+/// Bitmask of style flags where HTML character references must remain literal text.
+const ENTITY_OPAQUE_BITS: u32 = StyleFlags::INLINE_CODE.bits()
+    | StyleFlags::CODE_BLOCK.bits()
+    | StyleFlags::INLINE_MATH.bits()
+    | StyleFlags::DISPLAY_MATH.bits()
+    | StyleFlags::FRONTMATTER.bits()
+    | StyleFlags::HTML_COMMENT.bits()
+    | StyleFlags::AUTOLINK.bits()
+    | StyleFlags::LINK_URL.bits()
+    | StyleFlags::CODE_KEYWORD.bits()
+    | StyleFlags::CODE_STRING.bits()
+    | StyleFlags::CODE_COMMENT.bits()
+    | StyleFlags::CODE_NUMBER.bits();
+
+/// Character references decode only in prose: never inside code, math, frontmatter, autolinks, or comments.
+#[inline]
+fn entities_decodable(flags: StyleFlags, kind: LineKind) -> bool {
+    !kind.is_code_block()
+        && !kind.is_math_block()
+        && !kind.is_frontmatter()
+        && (flags.bits() & ENTITY_OPAQUE_BITS) == 0
+}
+
 /// Project a logical line into its Rendered Mode representation (when NOT raw-revealed).
 pub fn project_rendered_line(
     line_text: &str,
@@ -3721,7 +3935,9 @@ pub fn project_rendered_line(
     // 3. Block-level special lines.
     match meta.kind {
         LineKind::HorizontalRule => return RenderedLineContent::HorizontalRule,
-        LineKind::SetextUnderline => return RenderedLineContent::Collapsed,
+        LineKind::SetextUnderline | LineKind::LinkReferenceDef => {
+            return RenderedLineContent::Collapsed;
+        }
         LineKind::CalloutHeader { kind } => {
             let title = doc
                 .callout_at_line(line_idx)
@@ -3926,6 +4142,8 @@ pub fn project_rendered_line(
             push_unicode_script(slice, s, true, &mut display_text, &mut segments);
         } else if effective_flags.contains(StyleFlags::SUBSCRIPT) {
             push_unicode_script(slice, s, false, &mut display_text, &mut segments);
+        } else if slice.contains('&') && entities_decodable(effective_flags, meta.kind) {
+            push_decoded_entities(line_text, s, e, &mut display_text, &mut segments);
         } else {
             display_text.push_str(slice);
             let d_end = display_text.len();
@@ -4727,6 +4945,158 @@ fn main() {}
             project_rendered_line(&buf.line_text(14), 14, &doc),
             RenderedLineContent::HorizontalRule
         );
+    }
+
+    /// Rendered display text of line `line_idx` of `md` (panics if the line is not prose).
+    fn rendered_display(md: &str, line_idx: usize) -> String {
+        let buf = TextBuffer::from_str(md);
+        let doc = MarkdownDocument::parse(md, 1);
+        match project_rendered_line(&buf.line_text(line_idx), line_idx, &doc) {
+            RenderedLineContent::Text { display_text, .. } => display_text,
+            other => panic!("expected Text for line {line_idx}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn single_backtick_inline_code_hides_markers_and_styles_content() {
+        let md = "Use `code` here.\n";
+        assert_eq!(rendered_display(md, 0), "Use code here.");
+
+        let buf = TextBuffer::from_str(md);
+        let doc = MarkdownDocument::parse(md, 1);
+        let line = buf.line_text(0);
+        let runs = doc.line_runs(0);
+        // Both single-backtick delimiters are syntax markers; the content is inline code.
+        let flags_at = |idx: usize| {
+            runs.iter()
+                .find(|r| r.start <= idx && idx < r.end)
+                .map(|r| r.flags)
+                .expect("byte covered by a run")
+        };
+        let open = line.find('`').unwrap();
+        let close = open + "`code".len();
+        assert_eq!(&line[close..close + 1], "`");
+        assert!(flags_at(open).contains(StyleFlags::SYNTAX_MARKER));
+        assert!(flags_at(open).contains(StyleFlags::INLINE_CODE));
+        assert!(flags_at(close).contains(StyleFlags::SYNTAX_MARKER));
+        assert!(flags_at(open + 1).contains(StyleFlags::INLINE_CODE));
+        assert!(!flags_at(open + 1).contains(StyleFlags::SYNTAX_MARKER));
+    }
+
+    #[test]
+    fn inline_code_padding_spaces_are_hidden_but_content_is_kept() {
+        // CommonMark strips one padding space per side when the span is not all spaces.
+        assert_eq!(rendered_display("``   `tick` ``\n", 0), "  `tick`");
+        assert_eq!(rendered_display("` a `\n", 0), "a");
+        assert_eq!(rendered_display("`` `tick` ``\n", 0), "`tick`");
+        assert_eq!(rendered_display("` ` and `x`\n", 0), "  and x");
+    }
+
+    #[test]
+    fn inline_code_content_keeps_mapping_after_padding_is_hidden() {
+        let md = "A `` `x` `` B\n";
+        let buf = TextBuffer::from_str(md);
+        let doc = MarkdownDocument::parse(md, 1);
+        let RenderedLineContent::Text {
+            display_text,
+            segments,
+            ..
+        } = project_rendered_line(&buf.line_text(0), 0, &doc)
+        else {
+            panic!("expected prose");
+        };
+        assert_eq!(display_text, "A `x` B");
+        let raw = md.find("`x`").unwrap();
+        let disp = map_raw_range_to_display(&segments, raw, raw + 3, display_text.len()).unwrap();
+        assert_eq!(&display_text[disp], "`x`");
+    }
+
+    #[test]
+    fn character_references_decode_in_prose_but_not_in_code_or_escapes() {
+        let md = "&amp; &copy; &#65; &#x42; &nbsp;x &unknownname; \\&amp; `&amp;`\n";
+        let text = rendered_display(md, 0);
+        assert_eq!(text, "& © A B \u{a0}x &unknownname; &amp; &amp;");
+
+        // Display mapping for a decoded reference points back to its raw `&copy;`.
+        let buf = TextBuffer::from_str(md);
+        let doc = MarkdownDocument::parse(md, 1);
+        let RenderedLineContent::Text {
+            display_text,
+            segments,
+            ..
+        } = project_rendered_line(&buf.line_text(0), 0, &doc)
+        else {
+            panic!("expected prose");
+        };
+        let raw_start = md.find("&copy;").unwrap();
+        let disp = map_raw_range_to_display(
+            &segments,
+            raw_start,
+            raw_start + "&copy;".len(),
+            display_text.len(),
+        )
+        .unwrap();
+        assert_eq!(&display_text[disp.clone()], "©");
+        assert_eq!(
+            map_display_to_raw(&segments, disp.start, md.len()),
+            raw_start
+        );
+
+        // Table cells decode prose references (including alongside `\|`) but keep code spans literal.
+        let table = "| Q | R | S |\n| --- | --- | --- |\n| &copy; | `&amp;` | a \\| b &amp; c |\n";
+        let doc = MarkdownDocument::parse(table, 1);
+        let row = &doc.tables()[0].rows[1];
+        assert_eq!(row.cells[0].display_text, "©");
+        assert_eq!(row.cells[1].display_text, "&amp;");
+        assert_eq!(row.cells[2].display_text, "a | b & c");
+
+        // Whitespace, Unicode, zero numeric references, and raw-newline safety.
+        assert_eq!(
+            rendered_display("a&#32;b &#0; &#x1F600; a&Tab;b a&#10;b\n", 0),
+            "a b \u{FFFD} 😀 a\tb a&#10;b"
+        );
+
+        // Autolinks do not decode character references per CommonMark §6.5.
+        assert_eq!(
+            rendered_display("<https://example.com/?a=1&copy;>\n", 0),
+            "https://example.com/?a=1&copy;"
+        );
+    }
+
+    #[test]
+    fn hard_line_break_markers_are_hidden_in_rendered_mode() {
+        let md =
+            "backslash\\\nnext\n\ntrailing  \nspaces\n\n> quoted\\\n> next\n\ncrlf\\\r\nline\n";
+        assert_eq!(rendered_display(md, 0), "backslash");
+        assert_eq!(rendered_display(md, 1), "next");
+        assert_eq!(rendered_display(md, 3), "trailing");
+        assert_eq!(rendered_display(md, 4), "spaces");
+        assert_eq!(rendered_display(md, 6), "quoted");
+        assert_eq!(rendered_display(md, 7), "next");
+        assert_eq!(rendered_display(md, 9), "crlf");
+        assert_eq!(rendered_display(md, 10), "line");
+
+        // Escaped backslash at end of line is literal text, not a hard break.
+        assert_eq!(rendered_display("end\\\\\n", 0), "end\\");
+    }
+
+    #[test]
+    fn link_reference_definitions_collapse_in_rendered_mode() {
+        let md = "See [docs][ref].\n\n[ref]: https://example.com \"Docs\"\n";
+        let buf = TextBuffer::from_str(md);
+        let doc = MarkdownDocument::parse(md, 1);
+        assert_eq!(
+            project_rendered_line(&buf.line_text(2), 2, &doc),
+            RenderedLineContent::Collapsed
+        );
+        // The reference still resolves for the link in prose.
+        let RenderedLineContent::Text { links, .. } =
+            project_rendered_line(&buf.line_text(0), 0, &doc)
+        else {
+            panic!("expected prose");
+        };
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].url, "https://example.com");
     }
 
     #[test]
