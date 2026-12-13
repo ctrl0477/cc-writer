@@ -84,6 +84,7 @@ fn vault_tree_ignores_hidden_and_non_markdown_and_sorts_predictably() {
     fs::write(dir.path().join(".git/README.md"), "hidden").unwrap();
     fs::write(dir.path().join(".DS_Store"), "junk").unwrap();
     fs::write(dir.path().join("image.png"), "binary").unwrap();
+    fs::write(dir.path().join("README.txt"), "not indexed").unwrap();
 
     vault.create_folder("", "Beta").unwrap();
     vault.create_folder("", "alpha").unwrap();
@@ -94,15 +95,24 @@ fn vault_tree_ignores_hidden_and_non_markdown_and_sorts_predictably() {
 
     let tree = vault.scan_tree().unwrap();
     let top_names: Vec<&str> = tree.nodes.iter().map(|n| n.name.as_str()).collect();
-    assert_eq!(top_names, vec!["alpha", "Beta", "Apple.MD", "zeta.md"]);
+    assert_eq!(
+        top_names,
+        vec!["alpha", "Beta", "Apple.MD", "image.png", "zeta.md"]
+    );
 
+    // Image assets are listed in the tree but never enter the note index.
     let all_rels: Vec<&str> = tree.all_notes.iter().map(|n| n.rel_path.as_str()).collect();
     assert_eq!(all_rels, vec!["alpha/chapter1.md", "Apple.MD", "zeta.md"]);
 
     // Flatten with collapsed dirs shows only top-level rows.
     let mut expanded = HashSet::new();
     let collapsed_rows = tree.flatten_visible(&expanded);
-    assert_eq!(collapsed_rows.len(), 4);
+    assert_eq!(collapsed_rows.len(), 5);
+    let image_row = collapsed_rows
+        .iter()
+        .find(|r| r.rel_path == "image.png")
+        .unwrap();
+    assert!(image_row.is_asset && !image_row.is_folder);
 
     // Expanding `alpha` reveals `empty_sub` and `chapter1.md`.
     expanded.insert("alpha".to_string());
@@ -119,6 +129,7 @@ fn vault_tree_ignores_hidden_and_non_markdown_and_sorts_predictably() {
             ("alpha/chapter1.md", 1),
             ("Beta", 0),
             ("Apple.MD", 0),
+            ("image.png", 0),
             ("zeta.md", 0),
         ]
     );
@@ -338,6 +349,24 @@ fn watcher_closes_async_receiver_cleanly_on_drop() {
     let mut cx = Context::from_waker(&waker);
     let mut fut = std::pin::pin!(rx.recv());
     assert_eq!(fut.as_mut().poll(&mut cx), Poll::Ready(None));
+}
+
+#[test]
+fn pinned_pane_stays_open_during_library_drag() {
+    let mut pane = PaneController::new(PaneSide::Left, DEFAULT_PANE_WIDTH_PX);
+    pane.apply(PaneEvent::OpenByCommand);
+    pane.apply(PaneEvent::PointerEnteredPane);
+
+    // A GPUI drag reports hover as left; the held lock must keep the pane open.
+    pane.set_interaction_lock(true);
+    assert_eq!(pane.apply(PaneEvent::PointerLeftPane), PaneEffect::None);
+    pane.apply(PaneEvent::HideTimerElapsed);
+    assert!(pane.is_visible());
+
+    // Drag ends with the pointer outside the pane: auto-hide resumes.
+    assert_eq!(pane.set_interaction_lock(false), PaneEffect::ScheduleHide);
+    pane.apply(PaneEvent::HideTimerElapsed);
+    assert!(!pane.is_visible());
 }
 
 #[test]
@@ -711,4 +740,299 @@ fn vault_tree_sorts_folders_subfolders_and_notes_by_recency_and_migrates_metadat
     let meta = vault.load_metadata().unwrap();
     assert_eq!(meta.last_opened.get("gamma/sub_b/two.md"), Some(&300));
     assert!(!meta.last_opened.contains_key("alpha/sub_b/two.md"));
+}
+
+#[test]
+fn library_sort_order_applies_alphabetical_modes_at_every_level() {
+    use crate::config::LibrarySortOrder;
+
+    let dir = TempDirGuard::new("library_sort_order");
+    let vault = Vault::new(dir.path());
+    vault.create_folder("", "beta").unwrap();
+    vault.create_folder("", "Alpha").unwrap();
+    vault.create_folder("beta", "delta").unwrap();
+    vault.create_folder("beta", "Charlie").unwrap();
+    vault.create_note("beta", "zz", "# Z").unwrap();
+    vault.create_note("beta", "aa", "# A").unwrap();
+    vault.create_note("", "Zed", "# Z").unwrap();
+    vault.create_note("", "mango", "# M").unwrap();
+    vault.create_note("", "apple", "# A").unwrap();
+    // `intro-2` sorts before `intro.md` by raw filename, but after `intro` by display name.
+    vault.create_note("", "intro", "# I").unwrap();
+    vault.create_note("", "intro-2", "# I2").unwrap();
+
+    let top = |order| -> Vec<String> {
+        vault
+            .scan_tree_sorted(order)
+            .unwrap()
+            .nodes
+            .iter()
+            .map(|n| n.name.clone())
+            .collect()
+    };
+
+    // A → Z: folders first, then notes by display name (case-insensitive).
+    assert_eq!(
+        top(LibrarySortOrder::Alphabetical),
+        vec![
+            "Alpha",
+            "beta",
+            "apple.md",
+            "intro.md",
+            "intro-2.md",
+            "mango.md",
+            "Zed.md"
+        ]
+    );
+
+    // Z → A: folders still first, notes reversed.
+    assert_eq!(
+        top(LibrarySortOrder::AlphabeticalDescending),
+        vec![
+            "beta",
+            "Alpha",
+            "Zed.md",
+            "mango.md",
+            "intro-2.md",
+            "intro.md",
+            "apple.md"
+        ]
+    );
+
+    // Subfolders and their notes follow the same order.
+    let tree = vault
+        .scan_tree_sorted(LibrarySortOrder::AlphabeticalDescending)
+        .unwrap();
+    let beta_kids: Vec<&str> = tree.nodes[0]
+        .children()
+        .iter()
+        .map(|n| n.name.as_str())
+        .collect();
+    assert_eq!(beta_kids, vec!["delta", "Charlie", "zz.md", "aa.md"]);
+
+    // Recently Opened (default) still promotes recent items above alphabetical order.
+    vault.record_last_opened("apple.md", 500).unwrap();
+    let recent = top(LibrarySortOrder::RecentlyOpened);
+    // Folders still lead; among notes the recently opened one moves to the top.
+    assert_eq!(&recent[..2], &["Alpha", "beta"]);
+    assert_eq!(recent[2], "apple.md");
+    assert_eq!(vault.scan_tree().unwrap().nodes[2].name, "apple.md");
+
+    // Switching back to alphabetical ignores recency entirely.
+    assert_eq!(top(LibrarySortOrder::Alphabetical)[2], "apple.md");
+}
+
+#[test]
+fn image_assets_are_listed_in_folders_and_rename_keeps_extension() {
+    let dir = TempDirGuard::new("assets");
+    let vault = Vault::new(dir.path());
+    vault.create_folder("", "figs").unwrap();
+    fs::write(
+        dir.path().join("figs/Diagram.PNG"),
+        [0x89, 0x50, 0x4e, 0x47],
+    )
+    .unwrap();
+    fs::write(dir.path().join("figs/logo.svg"), "<svg/>").unwrap();
+    vault.create_note("figs", "caption", "# Caption").unwrap();
+
+    let tree = vault.scan_tree().unwrap();
+    assert!(tree.all_notes.iter().all(|n| n.rel_path.ends_with(".md")));
+    let folder = &tree.nodes[0];
+    let kids: Vec<(&str, bool)> = folder
+        .children()
+        .iter()
+        .map(|c| (c.name.as_str(), c.is_asset()))
+        .collect();
+    assert_eq!(
+        kids,
+        vec![
+            ("caption.md", false),
+            ("Diagram.PNG", true),
+            ("logo.svg", true)
+        ]
+    );
+
+    // Renaming an asset without an extension (or with trailing dot) keeps its image type.
+    let renamed = vault.rename_entry("figs/Diagram.PNG", "chart.").unwrap();
+    assert!(renamed.ends_with("figs/chart.PNG"));
+    assert!(renamed.is_file());
+    // A new image extension is accepted as-is.
+    let renamed = vault.rename_entry("figs/chart.PNG", "chart2.jpg").unwrap();
+    assert!(renamed.ends_with("figs/chart2.jpg"));
+    // Notes still get `.md` appended.
+    let note = vault.rename_entry("figs/caption.md", "subtitle").unwrap();
+    assert!(note.ends_with("figs/subtitle.md"));
+}
+
+#[test]
+fn move_destination_validation_rejects_self_descendant_and_noop_drops() {
+    // Folder into itself or a descendant (including case-insensitive APFS equivalents).
+    assert!(!is_valid_move_destination("chapters", "chapters"));
+    assert!(!is_valid_move_destination("Chapters", "chapters/nested"));
+    assert!(!is_valid_move_destination("a/b", "a/b/c/d"));
+    // Already inside that folder (no-op).
+    assert!(!is_valid_move_destination("chapters/intro.md", "chapters"));
+    assert!(!is_valid_move_destination("Chapters/intro.md", "chapters"));
+    assert!(!is_valid_move_destination("top.md", ""));
+    // Sibling-prefixed names are not descendants.
+    assert!(is_valid_move_destination("chap", "chapters"));
+    assert!(is_valid_move_destination("chapters/intro.md", "published"));
+    assert!(is_valid_move_destination("chapters/intro.md", ""));
+    assert!(!is_valid_move_destination("chapters", "")); // already at root
+    assert!(is_valid_move_destination("chapters/nested", ""));
+    assert!(is_valid_move_destination("figs/logo.png", "chapters"));
+    // Empty source never moves.
+    assert!(!is_valid_move_destination("", "chapters"));
+}
+
+#[test]
+fn moving_folders_and_notes_carries_comments_archives_and_recency_without_rewriting_sidecars() {
+    let dir = TempDirGuard::new("move_sidecars");
+    let vault = Vault::new(dir.path());
+    vault.create_folder("", "book").unwrap();
+    vault.create_folder("book", "part one").unwrap();
+    vault
+        .create_note("book/part one", "intro", "# Intro")
+        .unwrap();
+    vault.create_folder("", "archive").unwrap();
+
+    let key = vault
+        .get_or_create_doc_key("book/part one/intro.md")
+        .unwrap();
+    let comments = comment_sidecar_path(&vault, &key);
+    fs::create_dir_all(comments.parent().unwrap()).unwrap();
+    fs::write(&comments, "version = 1\n# keep me\n").unwrap();
+    let snapshot_dir = doc_snapshots_dir(&vault, &key);
+    fs::create_dir_all(&snapshot_dir).unwrap();
+    fs::write(snapshot_dir.join("snap.md"), "snapshot body").unwrap();
+    vault
+        .record_last_opened("book/part one/intro.md", 42)
+        .unwrap();
+
+    // Move the whole folder that contains the note.
+    vault.move_entry("book", "archive").unwrap();
+    assert!(!dir.path().join("book").exists());
+    assert_eq!(
+        vault
+            .doc_key_for_path("archive/book/part one/intro.md")
+            .unwrap()
+            .as_deref(),
+        Some(key.as_str())
+    );
+    // Sidecar bytes are untouched and still addressed by the same key.
+    assert_eq!(
+        fs::read_to_string(&comments).unwrap(),
+        "version = 1\n# keep me\n"
+    );
+    assert_eq!(
+        fs::read_to_string(doc_snapshots_dir(&vault, &key).join("snap.md")).unwrap(),
+        "snapshot body"
+    );
+    let meta = vault.load_metadata().unwrap();
+    assert_eq!(
+        meta.last_opened.get("archive/book/part one/intro.md"),
+        Some(&42)
+    );
+    assert!(!meta.last_opened.contains_key("book/part one/intro.md"));
+
+    // Move the note itself to the root; key follows and nothing is orphaned.
+    vault
+        .move_entry("archive/book/part one/intro.md", "")
+        .unwrap();
+    assert_eq!(
+        vault.doc_key_for_path("intro.md").unwrap().as_deref(),
+        Some(key.as_str())
+    );
+    assert!(
+        vault
+            .doc_key_for_path("archive/book/part one/intro.md")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        fs::read_to_string(&comments).unwrap(),
+        "version = 1\n# keep me\n"
+    );
+}
+
+#[test]
+fn move_refuses_destination_with_leftover_sidecar_data_and_changes_nothing() {
+    let dir = TempDirGuard::new("move_conflict");
+    let vault = Vault::new(dir.path());
+    vault.create_folder("", "dest").unwrap();
+    vault.create_note("", "draft", "# Draft").unwrap();
+
+    // A stale key for `dest/draft.md` (file deleted outside the app) still owns comments.
+    let stale_key = vault.get_or_create_doc_key("dest/draft.md").unwrap();
+    let stale_comments = comment_sidecar_path(&vault, &stale_key);
+    fs::create_dir_all(stale_comments.parent().unwrap()).unwrap();
+    fs::write(&stale_comments, "precious").unwrap();
+
+    let moving_key = vault.get_or_create_doc_key("draft.md").unwrap();
+
+    let err = vault.move_entry("draft.md", "dest").unwrap_err();
+    assert!(matches!(err, VaultError::MetadataConflict(ref p) if p == "dest/draft.md"));
+    // Nothing moved and no metadata changed.
+    assert!(dir.path().join("draft.md").exists());
+    assert!(!dir.path().join("dest/draft.md").exists());
+    assert_eq!(
+        vault.doc_key_for_path("draft.md").unwrap().as_deref(),
+        Some(moving_key.as_str())
+    );
+    assert_eq!(fs::read_to_string(&stale_comments).unwrap(), "precious");
+
+    // Same guard protects renames onto a path with leftover sidecar data.
+    let rename_key = vault.get_or_create_doc_key("ghost.md").unwrap();
+    let ghost_comments = comment_sidecar_path(&vault, &rename_key);
+    fs::create_dir_all(ghost_comments.parent().unwrap()).unwrap();
+    fs::write(&ghost_comments, "keep").unwrap();
+    let err = vault.rename_entry("draft.md", "ghost").unwrap_err();
+    assert!(matches!(err, VaultError::MetadataConflict(ref p) if p == "ghost.md"));
+    assert!(dir.path().join("draft.md").exists());
+    assert!(!dir.path().join("ghost.md").exists());
+    assert_eq!(fs::read_to_string(&ghost_comments).unwrap(), "keep");
+}
+
+#[test]
+fn move_replaces_stale_doc_key_that_has_no_sidecar_data() {
+    let dir = TempDirGuard::new("move_stale");
+    let vault = Vault::new(dir.path());
+    vault.create_folder("", "dest").unwrap();
+    vault.create_note("", "draft", "# Draft").unwrap();
+    let stale_key = vault.get_or_create_doc_key("dest/draft.md").unwrap();
+    // An empty archive directory with no snapshots or snippets must not trigger a false conflict.
+    fs::create_dir_all(doc_snapshots_dir(&vault, &stale_key)).unwrap();
+    let moving_key = vault.get_or_create_doc_key("draft.md").unwrap();
+
+    vault.move_entry("draft.md", "dest").unwrap();
+    assert_eq!(
+        vault.doc_key_for_path("dest/draft.md").unwrap().as_deref(),
+        Some(moving_key.as_str())
+    );
+    assert!(vault.doc_key_for_path("draft.md").unwrap().is_none());
+}
+
+#[test]
+fn move_refuses_orphan_sidecar_conflict_even_when_source_has_no_doc_key_yet() {
+    let dir = TempDirGuard::new("move_new_note_conflict");
+    let vault = Vault::new(dir.path());
+    vault.create_folder("", "dest").unwrap();
+    vault.create_note("", "fresh", "# Fresh").unwrap();
+
+    // `fresh.md` has no doc_key yet, but `dest/fresh.md` still owns leftover comments.
+    let stale_key = vault.get_or_create_doc_key("dest/fresh.md").unwrap();
+    let stale_comments = comment_sidecar_path(&vault, &stale_key);
+    fs::create_dir_all(stale_comments.parent().unwrap()).unwrap();
+    fs::write(&stale_comments, "do not inherit").unwrap();
+
+    let err = vault.move_entry("fresh.md", "dest").unwrap_err();
+    assert!(matches!(err, VaultError::MetadataConflict(ref p) if p == "dest/fresh.md"));
+    assert!(dir.path().join("fresh.md").exists());
+    assert!(!dir.path().join("dest/fresh.md").exists());
+
+    // Case-insensitive descendant folder move is also refused.
+    vault.create_folder("", "Chapters").unwrap();
+    vault.create_folder("Chapters", "sub").unwrap();
+    let err = vault.move_entry("Chapters", "chapters/sub").unwrap_err();
+    assert!(matches!(err, VaultError::MoveIntoSelf));
 }

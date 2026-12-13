@@ -6,6 +6,7 @@ pub mod archive;
 pub mod comments;
 pub mod fuzzy;
 pub mod ignores;
+pub mod images;
 pub mod onboarding;
 pub mod pane;
 pub mod tree;
@@ -31,22 +32,25 @@ pub use ignores::{
     IGNORES_SIDECAR_VERSION, ProofIgnoresSidecar, load_proof_ignores, proof_ignores_path,
     save_proof_ignores,
 };
+pub use images::{
+    image_path_candidates, is_remote_image_url, percent_decode_path, resolve_local_image,
+};
 pub use onboarding::{ONBOARDING_NOTE_CONTENT, ONBOARDING_NOTE_FILENAME, ONBOARDING_NOTE_NAME};
 pub use pane::{
     DEFAULT_PANE_WIDTH_PX, LEGACY_DEFAULT_PANE_WIDTH_PX, MAX_PANE_WIDTH_PX, MIN_PANE_WIDTH_PX,
     PaneController, PaneEffect, PaneEvent, PaneSide, PaneVisibility, RightTab, clamp_pane_width,
 };
 pub use tree::{
-    NoteEntry, VaultNode, VaultNodeKind, VaultTree, VisibleTreeRow, is_markdown_file_name,
-    strip_md_extension,
+    NoteEntry, VaultNode, VaultNodeKind, VaultTree, VisibleTreeRow, is_image_file_name,
+    is_markdown_file_name, strip_md_extension,
 };
 pub use watcher::{
     AsyncEventReceiver, VaultWatchEvent, VaultWatcher, classify_notify_event, is_ignored_vault_path,
 };
 
-use crate::config::{AppConfig, AppState, VaultEntry};
+use crate::config::{AppConfig, AppState, LibrarySortOrder, VaultEntry};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
@@ -65,6 +69,10 @@ pub enum VaultError {
     NotFound(String),
     #[error("cannot move folder into itself or a descendant")]
     MoveIntoSelf,
+    #[error(
+        "'{0}' has leftover comments or archives from a removed note; remove them from .ccwriter first"
+    )]
+    MetadataConflict(String),
     #[error("vault '{0}' is already registered")]
     VaultAlreadyRegistered(String),
     #[error("vault '{0}' not found")]
@@ -226,15 +234,23 @@ impl Vault {
         Ok(())
     }
 
-    /// Scan the vault directory into a [`VaultTree`] + flat note index, sorted by recency
-    /// (`last_opened` descending) with case-insensitive alphabetical tie-breaking.
+    /// Scan the vault directory into a [`VaultTree`] + flat note index, sorted by the default
+    /// [`LibrarySortOrder`] (recently opened first).
     pub fn scan_tree(&self) -> Result<VaultTree, VaultError> {
+        self.scan_tree_sorted(LibrarySortOrder::default())
+    }
+
+    /// Scan the vault directory into a [`VaultTree`] + flat note index sorted by `order`.
+    pub fn scan_tree_sorted(&self, order: LibrarySortOrder) -> Result<VaultTree, VaultError> {
         let mut tree = VaultTree::scan(&self.root)?;
-        if let Ok(meta) = self.load_metadata()
-            && !meta.last_opened.is_empty()
-        {
-            tree.sort_by_recency(&meta.last_opened);
-        }
+        let last_opened = if order == LibrarySortOrder::RecentlyOpened {
+            self.load_metadata()
+                .map(|m| m.last_opened)
+                .unwrap_or_default()
+        } else {
+            BTreeMap::new()
+        };
+        tree.sort(order, &last_opened);
         Ok(tree)
     }
 
@@ -298,7 +314,25 @@ impl Vault {
         let is_file = old_abs.is_file();
 
         let clean_new = validate_entry_name(new_name)?;
-        let final_name = if is_file && !is_markdown_file_name(&clean_new) {
+        // Notes always keep a `.md` extension; image assets keep an image extension so a
+        // rename never turns `photo.png` into `photo.png.md` (or drops the type entirely).
+        let final_name = if is_file && is_image_file_name(&old_norm) {
+            if is_image_file_name(&clean_new) {
+                clean_new
+            } else {
+                let stem = clean_new.trim_end_matches('.');
+                let base = if stem.is_empty() {
+                    clean_new.as_str()
+                } else {
+                    stem
+                };
+                let old_ext = Path::new(&old_norm)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or_default();
+                format!("{base}.{old_ext}")
+            }
+        } else if is_file && !is_markdown_file_name(&clean_new) {
             format!("{clean_new}.md")
         } else {
             clean_new
@@ -321,20 +355,13 @@ impl Vault {
             return Err(VaultError::AlreadyExists(new_norm));
         }
 
-        if is_case_only_rename {
-            // macOS APFS is case-insensitive by default; perform a two-step rename.
-            let tmp_name = format!(".ccw-rename-{}", uuid::Uuid::new_v4());
-            let tmp_abs = old_abs.with_file_name(tmp_name);
-            fs::rename(&old_abs, &tmp_abs)?;
-            if let Err(err) = fs::rename(&tmp_abs, &new_abs) {
-                let _ = fs::rename(&tmp_abs, &old_abs);
-                return Err(err.into());
-            }
-        } else {
-            fs::rename(&old_abs, &new_abs)?;
+        // Plan the metadata re-key before touching disk so conflicts abort cleanly.
+        let plan = self.plan_metadata_remap(&old_norm, &new_norm, !is_file)?;
+        rename_on_disk(&old_abs, &new_abs, is_case_only_rename)?;
+        if let Err(err) = self.apply_metadata_plan(plan) {
+            let _ = rename_on_disk(&new_abs, &old_abs, is_case_only_rename);
+            return Err(err);
         }
-
-        self.migrate_metadata_paths(&old_norm, &new_norm)?;
         Ok(new_abs)
     }
 
@@ -350,14 +377,13 @@ impl Vault {
             normalize_rel_path(dest_folder_rel)?
         };
 
-        // Guard against moving a folder into itself or a descendant.
-        if !dest_dir_norm.is_empty()
-            && (dest_dir_norm == src_norm || dest_dir_norm.starts_with(&format!("{src_norm}/")))
-        {
+        // Guard against moving a folder into itself or a descendant (case-insensitive for APFS).
+        if !dest_dir_norm.is_empty() && is_same_or_descendant_ci(&src_norm, &dest_dir_norm) {
             return Err(VaultError::MoveIntoSelf);
         }
 
         let src_abs = self.resolve_existing_rel(&src_norm)?;
+        let is_dir = src_abs.is_dir();
         let entry_name = src_norm
             .rsplit_once('/')
             .map(|(_, n)| n)
@@ -368,7 +394,7 @@ impl Vault {
             format!("{dest_dir_norm}/{entry_name}")
         };
 
-        if new_norm == src_norm {
+        if new_norm.eq_ignore_ascii_case(&src_norm) {
             return Ok(src_abs);
         }
 
@@ -382,8 +408,14 @@ impl Vault {
             return Err(VaultError::AlreadyExists(new_norm));
         }
 
+        // Sidecars (comments, archives, ignores) are keyed by `<doc-key>`, so moving the
+        // `vault.toml` mapping is what carries them along; no sidecar file is rewritten.
+        let plan = self.plan_metadata_remap(&src_norm, &new_norm, is_dir)?;
         fs::rename(&src_abs, &dest_abs)?;
-        self.migrate_metadata_paths(&src_norm, &new_norm)?;
+        if let Err(err) = self.apply_metadata_plan(plan) {
+            let _ = fs::rename(&dest_abs, &src_abs);
+            return Err(err);
+        }
         Ok(dest_abs)
     }
 
@@ -423,51 +455,132 @@ impl Vault {
         Err(VaultError::NotFound(candidate))
     }
 
-    /// Update `vault.toml` `doc_keys` and `last_opened` when a note or folder moves from
-    /// `old_rel` to `new_rel`.
-    fn migrate_metadata_paths(&self, old_rel: &str, new_rel: &str) -> Result<(), VaultError> {
+    /// Compute the `vault.toml` contents after `old_rel` moves to `new_rel` (a note or folder,
+    /// including every descendant). Returns `None` when no metadata needs to change.
+    ///
+    /// Runs before any file is moved so that a conflict aborts with nothing changed on disk.
+    /// Fails with [`VaultError::MetadataConflict`] when a displaced destination path still owns
+    /// sidecar data (comments, archives, proof ignores) from a note that no longer exists.
+    fn plan_metadata_remap(
+        &self,
+        old_rel: &str,
+        new_rel: &str,
+        is_dir: bool,
+    ) -> Result<Option<VaultMetadata>, VaultError> {
         if !self.vault_toml_path().exists() {
-            return Ok(());
+            return Ok(None);
         }
-        let mut meta = self.load_metadata()?;
-        let old_prefix = format!("{old_rel}/");
-        let mut moved_doc_keys = Vec::new();
-        let mut moved_last_opened = Vec::new();
+        let meta = self.load_metadata()?;
+        let is_case_only = old_rel.eq_ignore_ascii_case(new_rel);
 
-        for key in meta.doc_keys.keys() {
-            if key == old_rel {
-                moved_doc_keys.push((key.clone(), new_rel.to_string()));
-            } else if let Some(suffix) = key.strip_prefix(&old_prefix) {
-                moved_doc_keys.push((key.clone(), format!("{new_rel}/{suffix}")));
+        let moved_doc_keys: Vec<(String, String)> = meta
+            .doc_keys
+            .keys()
+            .filter_map(|k| remap_rel_path(k, old_rel, new_rel).map(|to| (k.clone(), to)))
+            .collect();
+        let moved_last_opened: Vec<(String, String)> = meta
+            .last_opened
+            .keys()
+            .filter_map(|k| remap_rel_path(k, old_rel, new_rel).map(|to| (k.clone(), to)))
+            .collect();
+
+        // Entries whose path is not moving but sits on (or under, for folders) the destination
+        // path are stale leftovers from a note deleted or renamed outside the app. Overwriting
+        // or shadowing them is only safe when no sidecar data still hangs off their `<doc-key>`.
+        let moved_from: HashSet<&str> = moved_doc_keys.iter().map(|(f, _)| f.as_str()).collect();
+        let sits_at_destination = |path: &str| -> bool {
+            if is_case_only {
+                return false;
+            }
+            if is_dir {
+                is_same_or_descendant_ci(new_rel, path)
+            } else {
+                path.eq_ignore_ascii_case(new_rel)
+            }
+        };
+
+        let displaced_doc_keys: Vec<String> = meta
+            .doc_keys
+            .keys()
+            .filter(|path| !moved_from.contains(path.as_str()) && sits_at_destination(path))
+            .cloned()
+            .collect();
+        for path in &displaced_doc_keys {
+            if let Some(key) = meta.doc_keys.get(path)
+                && self.has_orphan_sidecar_data(key)
+            {
+                return Err(VaultError::MetadataConflict(path.clone()));
             }
         }
 
-        for key in meta.last_opened.keys() {
-            if key == old_rel {
-                moved_last_opened.push((key.clone(), new_rel.to_string()));
-            } else if let Some(suffix) = key.strip_prefix(&old_prefix) {
-                moved_last_opened.push((key.clone(), format!("{new_rel}/{suffix}")));
+        let moved_opened_from: HashSet<&str> =
+            moved_last_opened.iter().map(|(f, _)| f.as_str()).collect();
+        let displaced_last_opened: Vec<String> = meta
+            .last_opened
+            .keys()
+            .filter(|path| !moved_opened_from.contains(path.as_str()) && sits_at_destination(path))
+            .cloned()
+            .collect();
+
+        if moved_doc_keys.is_empty()
+            && moved_last_opened.is_empty()
+            && displaced_doc_keys.is_empty()
+            && displaced_last_opened.is_empty()
+        {
+            return Ok(None);
+        }
+
+        let mut next = meta.clone();
+        for (from, _) in &moved_doc_keys {
+            next.doc_keys.remove(from);
+        }
+        for path in &displaced_doc_keys {
+            next.doc_keys.remove(path);
+        }
+        for (from, to) in &moved_doc_keys {
+            if let Some(key) = meta.doc_keys.get(from) {
+                next.doc_keys.insert(to.clone(), key.clone());
             }
         }
 
-        if moved_doc_keys.is_empty() && moved_last_opened.is_empty() {
-            return Ok(());
+        for (from, _) in &moved_last_opened {
+            next.last_opened.remove(from);
         }
-
-        for (from, to) in moved_doc_keys {
-            if let Some(doc_key) = meta.doc_keys.remove(&from) {
-                meta.doc_keys.insert(to, doc_key);
+        for path in &displaced_last_opened {
+            next.last_opened.remove(path);
+        }
+        for (from, to) in &moved_last_opened {
+            if let Some(ts) = meta.last_opened.get(from) {
+                next.last_opened.insert(to.clone(), *ts);
             }
         }
 
-        for (from, to) in moved_last_opened {
-            if let Some(ts) = meta.last_opened.remove(&from) {
-                meta.last_opened.insert(to, ts);
-            }
-        }
+        Ok(Some(next))
+    }
 
-        self.save_metadata(&meta)?;
-        Ok(())
+    /// Persist a plan produced by [`Self::plan_metadata_remap`]. `None` is a no-op.
+    fn apply_metadata_plan(&self, plan: Option<VaultMetadata>) -> Result<(), VaultError> {
+        match plan {
+            Some(meta) => self.save_metadata(&meta),
+            None => Ok(()),
+        }
+    }
+
+    /// `true` when a `<doc-key>` still has comments, archives, or proof ignores on disk.
+    /// Unreadable archive manifests conservatively count as data so nothing is ever lost.
+    fn has_orphan_sidecar_data(&self, doc_key: &str) -> bool {
+        if comment_sidecar_path(self, doc_key).exists()
+            || proof_ignores_path(self, doc_key).exists()
+        {
+            return true;
+        }
+        if !doc_archive_dir(self, doc_key).exists() {
+            return false;
+        }
+        match load_archive_index(self, doc_key) {
+            Ok(index) => !index.is_empty(),
+            Err(_) => true,
+        }
     }
 
     fn resolve_rel_dir(&self, parent_rel: &str) -> Result<PathBuf, VaultError> {
@@ -701,6 +814,58 @@ fn validate_entry_name(raw: &str) -> Result<String, VaultError> {
         return Err(VaultError::InvalidName(raw.to_string()));
     }
     Ok(trimmed.to_string())
+}
+
+/// Returns `true` when `candidate` equals `ancestor` or lies beneath `ancestor/` (ASCII case-insensitive).
+fn is_same_or_descendant_ci(ancestor: &str, candidate: &str) -> bool {
+    if candidate.eq_ignore_ascii_case(ancestor) {
+        return true;
+    }
+    candidate.len() > ancestor.len()
+        && candidate.as_bytes()[ancestor.len()] == b'/'
+        && candidate[..ancestor.len()].eq_ignore_ascii_case(ancestor)
+}
+
+/// Whether `src_rel` may be moved into the folder `dest_dir_rel` (`""` for the vault root).
+///
+/// Returns `false` for a folder dropped onto itself or any descendant, and for moves that would
+/// leave the entry where it already is (no-op drops). Both arguments are vault-relative POSIX paths.
+pub fn is_valid_move_destination(src_rel: &str, dest_dir_rel: &str) -> bool {
+    let src = src_rel.trim_matches('/');
+    let dest = dest_dir_rel.trim_matches('/');
+    if src.is_empty() {
+        return false;
+    }
+    if is_same_or_descendant_ci(src, dest) {
+        return false;
+    }
+    !VaultTree::parent_rel(src).eq_ignore_ascii_case(dest)
+}
+
+/// If `key` is `old_rel` or lies beneath it, return the same path rebased onto `new_rel`.
+fn remap_rel_path(key: &str, old_rel: &str, new_rel: &str) -> Option<String> {
+    if key == old_rel {
+        return Some(new_rel.to_string());
+    }
+    let suffix = key.strip_prefix(old_rel)?.strip_prefix('/')?;
+    Some(format!("{new_rel}/{suffix}"))
+}
+
+/// Rename `from` to `to` on disk. Case-only renames go through a temporary name because macOS
+/// APFS is case-insensitive by default and a direct rename would be a no-op.
+fn rename_on_disk(from: &Path, to: &Path, case_only: bool) -> Result<(), VaultError> {
+    if !case_only {
+        fs::rename(from, to)?;
+        return Ok(());
+    }
+    let tmp_name = format!(".ccw-rename-{}", uuid::Uuid::new_v4());
+    let tmp_abs = from.with_file_name(tmp_name);
+    fs::rename(from, &tmp_abs)?;
+    if let Err(err) = fs::rename(&tmp_abs, to) {
+        let _ = fs::rename(&tmp_abs, from);
+        return Err(err.into());
+    }
+    Ok(())
 }
 
 fn normalize_rel_path(rel_path: &str) -> Result<String, VaultError> {

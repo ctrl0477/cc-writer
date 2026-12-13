@@ -77,6 +77,44 @@ impl EnglishDialect {
     }
 }
 
+/// How the Library orders folders, subfolders, and notes at every level.
+///
+/// Folders always sort before notes and images at the same level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LibrarySortOrder {
+    /// Most recently opened first, falling back to alphabetical for untouched entries.
+    #[default]
+    RecentlyOpened,
+    /// Case-insensitive A → Z by display name.
+    Alphabetical,
+    /// Case-insensitive Z → A by display name.
+    AlphabeticalDescending,
+}
+
+impl LibrarySortOrder {
+    pub const ALL: [Self; 3] = [
+        Self::RecentlyOpened,
+        Self::Alphabetical,
+        Self::AlphabeticalDescending,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::RecentlyOpened => "Recently Opened",
+            Self::Alphabetical => "Alphabetical (A–Z)",
+            Self::AlphabeticalDescending => "Alphabetical (Z–A)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct LibraryConfig {
+    /// Sort order applied to folders, subfolders, and notes across the Library tree.
+    pub sort_order: LibrarySortOrder,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultEntry {
     pub name: String,
@@ -245,6 +283,7 @@ pub struct AppConfig {
     pub editor: EditorConfig,
     pub appearance: AppearanceConfig,
     pub proofing: ProofingConfig,
+    pub library: LibraryConfig,
     pub default_vault: Option<String>,
     pub vaults: Vec<VaultEntry>,
 }
@@ -469,6 +508,24 @@ mod tests {
         let parsed: AppConfig = toml::from_str(&toml_str).unwrap();
         assert_eq!(parsed.editor.checklist_toggle_key, "");
         assert_eq!(parsed.editor.checklist_toggle_char(), None);
+    }
+
+    #[test]
+    fn library_sort_order_defaults_and_round_trips() {
+        // Configs written before the Library setting existed load with recency sorting.
+        let legacy: AppConfig = toml::from_str("[editor]\nreading_wpm = 200\n").unwrap();
+        assert_eq!(legacy.library.sort_order, LibrarySortOrder::RecentlyOpened);
+
+        let mut cfg = AppConfig::default();
+        cfg.library.sort_order = LibrarySortOrder::AlphabeticalDescending;
+        let toml_str = toml::to_string_pretty(&cfg).unwrap();
+        assert!(toml_str.contains("[library]"));
+        assert!(toml_str.contains("sort_order = \"alphabetical_descending\""));
+        let parsed: AppConfig = toml::from_str(&toml_str).unwrap();
+        assert_eq!(
+            parsed.library.sort_order,
+            LibrarySortOrder::AlphabeticalDescending
+        );
     }
 
     #[test]

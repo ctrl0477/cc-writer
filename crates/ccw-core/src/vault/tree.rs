@@ -1,8 +1,12 @@
 //! Recursive `.md` directory tree indexer for a CC Writer vault.
 //!
 //! Hidden files and dot-folders (including `.ccwriter/`, `.git/`, `.DS_Store`)
-//! are never indexed. Folders sort before notes, case-insensitively.
+//! are never indexed. Markdown notes and image assets (see [`is_image_file_name`]) are
+//! listed inside folders; only notes enter the flat note index. Folders sort before
+//! files, case-insensitively.
 
+use crate::config::LibrarySortOrder;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,8 +14,13 @@ use std::path::{Path, PathBuf};
 /// Whether a tree node is a folder or a Markdown note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VaultNodeKind {
-    Folder { children: Vec<VaultNode> },
+    Folder {
+        children: Vec<VaultNode>,
+    },
+    /// Markdown note (`.md`), editable in the text editor.
     Note,
+    /// Image asset (see [`is_image_file_name`]); listed in the tree but never opened as text.
+    Asset,
 }
 
 /// A single folder or `.md` note inside a vault.
@@ -35,6 +44,10 @@ impl VaultNode {
         matches!(self.kind, VaultNodeKind::Note)
     }
 
+    pub fn is_asset(&self) -> bool {
+        matches!(self.kind, VaultNodeKind::Asset)
+    }
+
     /// Display label for the Library UI (strips `.md` extension for notes).
     pub fn display_name(&self) -> &str {
         if self.is_note() {
@@ -47,7 +60,7 @@ impl VaultNode {
     pub fn children(&self) -> &[VaultNode] {
         match &self.kind {
             VaultNodeKind::Folder { children } => children,
-            VaultNodeKind::Note => &[],
+            VaultNodeKind::Note | VaultNodeKind::Asset => &[],
         }
     }
 }
@@ -72,6 +85,8 @@ pub struct VisibleTreeRow {
     pub abs_path: PathBuf,
     pub depth: usize,
     pub is_folder: bool,
+    /// `true` for image assets, which are listed but cannot be opened in the text editor.
+    pub is_asset: bool,
     pub is_expanded: bool,
     pub has_children: bool,
 }
@@ -115,14 +130,14 @@ impl VaultTree {
         out
     }
 
-    /// Re-sort folders, subfolders, and notes at every level by `last_opened` recency
-    /// (most recently opened first), falling back to case-insensitive alphabetical order.
+    /// Re-sort folders, subfolders, and notes at every level using `order`.
     ///
-    /// A folder's effective recency is the maximum of its own `last_opened` timestamp and
-    /// the effective recency of any descendant folder or note. Folders always sort before
-    /// sibling notes at the same directory level.
-    pub fn sort_by_recency(&mut self, last_opened: &BTreeMap<String, u64>) {
-        sort_nodes_by_recency(&mut self.nodes, last_opened);
+    /// [`LibrarySortOrder::RecentlyOpened`] uses `last_opened` recency (most recent first),
+    /// where a folder's effective recency is the maximum of its own timestamp and that of
+    /// any descendant. The alphabetical orders compare display names case-insensitively.
+    /// Folders always sort before sibling notes at the same directory level.
+    pub fn sort(&mut self, order: LibrarySortOrder, last_opened: &BTreeMap<String, u64>) {
+        sort_nodes(&mut self.nodes, order, last_opened);
     }
 
     /// Return the normalized parent folder relative path (`""` for top-level entries).
@@ -162,6 +177,7 @@ fn flatten_nodes(
                     abs_path: node.abs_path.clone(),
                     depth,
                     is_folder: true,
+                    is_asset: false,
                     is_expanded,
                     has_children: !children.is_empty(),
                 });
@@ -169,7 +185,7 @@ fn flatten_nodes(
                     flatten_nodes(children, depth + 1, expanded_dirs, out);
                 }
             }
-            VaultNodeKind::Note => {
+            VaultNodeKind::Note | VaultNodeKind::Asset => {
                 out.push(VisibleTreeRow {
                     name: node.name.clone(),
                     display_name: node.display_name().to_string(),
@@ -177,6 +193,7 @@ fn flatten_nodes(
                     abs_path: node.abs_path.clone(),
                     depth,
                     is_folder: false,
+                    is_asset: node.is_asset(),
                     is_expanded: false,
                     has_children: false,
                 });
@@ -263,6 +280,13 @@ fn scan_dir(
                     abs_path,
                     kind: VaultNodeKind::Note,
                 });
+            } else if is_file && is_image_file_name(name) {
+                nodes.push(VaultNode {
+                    name: name.to_string(),
+                    rel_path,
+                    abs_path,
+                    kind: VaultNodeKind::Asset,
+                });
             }
         }
     }
@@ -271,15 +295,54 @@ fn scan_dir(
     nodes.sort_by(|a, b| {
         b.is_folder()
             .cmp(&a.is_folder())
-            .then_with(|| {
-                a.name
-                    .to_ascii_lowercase()
-                    .cmp(&b.name.to_ascii_lowercase())
-            })
-            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| alphabetical_cmp(a, b))
     });
 
     Ok(nodes)
+}
+
+/// Case-insensitive ascending comparison by display name (`.md` stripped), with exact tie-break.
+fn alphabetical_cmp(a: &VaultNode, b: &VaultNode) -> Ordering {
+    a.display_name()
+        .bytes()
+        .map(|byte| byte.to_ascii_lowercase())
+        .cmp(
+            b.display_name()
+                .bytes()
+                .map(|byte| byte.to_ascii_lowercase()),
+        )
+        .then_with(|| a.name.cmp(&b.name))
+}
+
+fn sort_nodes_alphabetical(nodes: &mut [VaultNode], descending: bool) {
+    for node in nodes.iter_mut() {
+        if let VaultNodeKind::Folder { children } = &mut node.kind {
+            sort_nodes_alphabetical(children, descending);
+        }
+    }
+    nodes.sort_by(|a, b| {
+        b.is_folder().cmp(&a.is_folder()).then_with(|| {
+            if descending {
+                alphabetical_cmp(b, a)
+            } else {
+                alphabetical_cmp(a, b)
+            }
+        })
+    });
+}
+
+fn sort_nodes(
+    nodes: &mut [VaultNode],
+    order: LibrarySortOrder,
+    last_opened: &BTreeMap<String, u64>,
+) {
+    match order {
+        LibrarySortOrder::Alphabetical => sort_nodes_alphabetical(nodes, false),
+        LibrarySortOrder::AlphabeticalDescending => sort_nodes_alphabetical(nodes, true),
+        LibrarySortOrder::RecentlyOpened => {
+            sort_nodes_by_recency(nodes, last_opened);
+        }
+    }
 }
 
 fn sort_nodes_by_recency(
@@ -301,7 +364,7 @@ fn sort_nodes_by_recency(
                     (None, None) => None,
                 }
             }
-            VaultNodeKind::Note => own,
+            VaultNodeKind::Note | VaultNodeKind::Asset => own,
         };
         if let Some(ts) = effective {
             max_recency = Some(max_recency.map_or(ts, |cur| cur.max(ts)));
@@ -309,31 +372,26 @@ fn sort_nodes_by_recency(
         recencies.push(effective);
     }
 
-    // Build index permutation so we sort nodes using their precomputed effective recencies.
-    let mut order: Vec<usize> = (0..nodes.len()).collect();
-    order.sort_by(|&ia, &ib| {
+    // Build an index permutation using the precomputed effective recencies.
+    let mut perm: Vec<usize> = (0..nodes.len()).collect();
+    perm.sort_by(|&ia, &ib| {
         let a = &nodes[ia];
         let b = &nodes[ib];
         b.is_folder()
             .cmp(&a.is_folder())
             .then_with(|| recencies[ib].cmp(&recencies[ia]))
-            .then_with(|| {
-                a.name
-                    .to_ascii_lowercase()
-                    .cmp(&b.name.to_ascii_lowercase())
-            })
-            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| alphabetical_cmp(a, b))
     });
 
     // Apply permutation in-place.
     let mut moved = vec![false; nodes.len()];
     for i in 0..nodes.len() {
-        if moved[i] || order[i] == i {
+        if moved[i] || perm[i] == i {
             continue;
         }
         let mut cur = i;
         loop {
-            let next = order[cur];
+            let next = perm[cur];
             moved[cur] = true;
             if next == i {
                 break;
@@ -352,6 +410,23 @@ pub fn is_markdown_file_name(name: &str) -> bool {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
+/// Image extensions indexed as Library assets (case-insensitive).
+pub const IMAGE_ASSET_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "avif",
+];
+
+/// Returns true if the filename has an image asset extension (case-insensitive).
+pub fn is_image_file_name(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            IMAGE_ASSET_EXTENSIONS
+                .iter()
+                .any(|known| ext.eq_ignore_ascii_case(known))
+        })
 }
 
 /// Strip a trailing `.md` (case-insensitive) extension for display.
