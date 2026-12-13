@@ -18,6 +18,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::markdown::scan_frontmatter;
+use crate::vault::{is_remote_image_url, resolve_local_image};
 
 /// Options controlling DOCX export behavior.
 #[derive(Debug, Clone, Default)]
@@ -25,8 +26,10 @@ pub struct DocxExportOptions {
     /// Optional explicit document title for `docProps/core.xml`.
     /// When `None`, falls back to YAML frontmatter `title:` if present.
     pub title: Option<String>,
-    /// Optional base directory used to resolve relative local image paths.
+    /// Folder of the note being exported. Relative image paths are tried here first.
     pub base_dir: Option<PathBuf>,
+    /// Root of the vault containing the note. Relative image paths fall back to here.
+    pub vault_root: Option<PathBuf>,
 }
 
 /// Errors that can occur during DOCX export.
@@ -154,7 +157,7 @@ pub fn markdown_to_docx_bytes(
         None => markdown,
     };
 
-    let mut builder = DocxBuilder::new(options.base_dir.clone());
+    let mut builder = DocxBuilder::new(options.base_dir.clone(), options.vault_root.clone());
     builder.parse_markdown(body);
     builder.finish(&doc_title)
 }
@@ -320,6 +323,26 @@ struct LinkCapture {
 struct ImageCapture {
     url: String,
     alt: String,
+    title: String,
+}
+
+/// Rel id, media part name, and display size (EMU) of an image already added to the package.
+#[derive(Clone)]
+struct EmbeddedImageRef {
+    rel_id: String,
+    name: String,
+    width_emu: u64,
+    height_emu: u64,
+}
+
+/// Why a Markdown image could not be embedded. Each case becomes a placeholder in the text.
+enum ImageProblem {
+    /// `http(s)://`, `data:`, or protocol-relative URL. Never fetched.
+    Remote,
+    /// No candidate file exists in the note folder or vault root.
+    Missing,
+    /// File exists but is not a PNG, JPEG, GIF, or BMP that Word can embed.
+    Unsupported,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -361,6 +384,7 @@ fn callout_style(kind: BlockQuoteKind) -> CalloutStyle {
 
 struct DocxBuilder {
     base_dir: Option<PathBuf>,
+    vault_root: Option<PathBuf>,
     blocks: Vec<BlockNode>,
     current_para: Option<Paragraph>,
     run_style: RunStyle,
@@ -369,6 +393,8 @@ struct DocxBuilder {
     next_rel_num: u32,
     external_links: Vec<ExternalLink>,
     images: Vec<EmbeddedImage>,
+    /// Canonical file path -> already embedded media, so repeated references share one part.
+    embedded_by_path: HashMap<PathBuf, EmbeddedImageRef>,
     next_doc_pr_id: u32,
 
     // Numbering
@@ -410,9 +436,11 @@ struct DocxBuilder {
 }
 
 impl DocxBuilder {
-    fn new(base_dir: Option<PathBuf>) -> Self {
+    fn new(base_dir: Option<PathBuf>, vault_root: Option<PathBuf>) -> Self {
         Self {
             base_dir,
+            vault_root,
+            embedded_by_path: HashMap::new(),
             blocks: Vec::new(),
             current_para: None,
             run_style: RunStyle::default(),
@@ -705,10 +733,13 @@ impl DocxBuilder {
                     runs: Vec::new(),
                 });
             }
-            Tag::Image { dest_url, .. } => {
+            Tag::Image {
+                dest_url, title, ..
+            } => {
                 self.image_capture = Some(ImageCapture {
                     url: dest_url.into_string(),
                     alt: String::new(),
+                    title: title.into_string(),
                 });
             }
             Tag::FootnoteDefinition(label) => {
@@ -999,49 +1030,56 @@ impl DocxBuilder {
     }
 
     fn emit_image(&mut self, img: ImageCapture) {
-        if let Some(embedded) = self.try_load_local_image(&img.url) {
-            let (rel_id, name, w_emu, h_emu) = embedded;
-            let doc_pr_id = self.next_doc_pr_id;
-            self.next_doc_pr_id += 1;
-            self.push_inline(InlineNode::Image {
-                rel_id,
-                doc_pr_id,
-                name,
-                alt: img.alt,
-                width_emu: w_emu,
-                height_emu: h_emu,
-            });
+        // Alt text describes the picture; the Markdown title is the fallback.
+        let alt = if img.alt.trim().is_empty() {
+            img.title.trim().to_string()
         } else {
-            let label = if img.alt.trim().is_empty() {
-                format!("[Image: {}]", img.url)
-            } else {
-                format!("[Image: {}]", img.alt.trim())
-            };
-            self.push_inline(InlineNode::Text {
-                text: label,
-                style: RunStyle {
-                    italic: true,
-                    color: Some("6B7280"),
-                    ..RunStyle::default()
-                },
-            });
+            img.alt.trim().to_string()
+        };
+        match self.embed_local_image(&img.url) {
+            Ok(embedded) => {
+                let doc_pr_id = self.next_doc_pr_id;
+                self.next_doc_pr_id += 1;
+                self.push_inline(InlineNode::Image {
+                    rel_id: embedded.rel_id,
+                    doc_pr_id,
+                    name: embedded.name,
+                    alt,
+                    width_emu: embedded.width_emu,
+                    height_emu: embedded.height_emu,
+                });
+            }
+            Err(problem) => {
+                // Keep the reference in place so the export never fails on a bad image.
+                let text = image_placeholder_text(&problem, &img.url, &alt);
+                self.push_inline(InlineNode::Text {
+                    text,
+                    style: RunStyle {
+                        italic: true,
+                        color: Some("6B7280"),
+                        ..RunStyle::default()
+                    },
+                });
+            }
         }
     }
 
-    fn try_load_local_image(&mut self, url: &str) -> Option<(String, String, u64, u64)> {
-        if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("data:") {
-            return None;
+    fn embed_local_image(&mut self, url: &str) -> Result<EmbeddedImageRef, ImageProblem> {
+        if is_remote_image_url(url) {
+            return Err(ImageProblem::Remote);
         }
-        let raw_path = Path::new(url);
-        let full_path = if raw_path.is_absolute() {
-            raw_path.to_path_buf()
-        } else {
-            self.base_dir.as_ref()?.join(raw_path)
-        };
-        let bytes = fs::read(&full_path).ok()?;
-        let (ext, px_w, px_h) = detect_image_format_and_size(&bytes)?;
+        // Same lookup as the editor preview: note folder, then vault root, then absolute paths.
+        let found = resolve_local_image(url, self.base_dir.as_deref(), self.vault_root.as_deref())
+            .ok_or(ImageProblem::Missing)?;
+        let key = fs::canonicalize(&found).unwrap_or_else(|_| found.clone());
+        if let Some(existing) = self.embedded_by_path.get(&key) {
+            return Ok(existing.clone());
+        }
+        let bytes = fs::read(&found).map_err(|_| ImageProblem::Unsupported)?;
+        let (ext, px_w, px_h) =
+            detect_image_format_and_size(&bytes).ok_or(ImageProblem::Unsupported)?;
         if px_w == 0 || px_h == 0 {
-            return None;
+            return Err(ImageProblem::Unsupported);
         }
 
         // Convert pixels (assuming 96 DPI: 9525 EMU/px) and cap width to 6.0 inches (5,486,400 EMU).
@@ -1063,7 +1101,14 @@ impl DocxBuilder {
             ext,
             bytes,
         });
-        Some((rel_id, name, w_emu, h_emu))
+        let embedded = EmbeddedImageRef {
+            rel_id,
+            name,
+            width_emu: w_emu,
+            height_emu: h_emu,
+        };
+        self.embedded_by_path.insert(key, embedded.clone());
+        Ok(embedded)
     }
 
     fn flush_current_para(&mut self) {
@@ -1082,8 +1127,12 @@ impl DocxBuilder {
 
     fn finish(self, doc_title: &str) -> Result<Vec<u8>, ExportError> {
         let has_footnotes = !self.footnote_defs.is_empty() || !self.footnote_ids.is_empty();
-        let has_png = self.images.iter().any(|i| i.ext == "png");
-        let has_jpg = self.images.iter().any(|i| i.ext == "jpg");
+        let mut image_exts: Vec<&'static str> = Vec::new();
+        for img in &self.images {
+            if !image_exts.contains(&img.ext) {
+                image_exts.push(img.ext);
+            }
+        }
 
         let mut buf = Cursor::new(Vec::new());
         let mut zip = ZipWriter::new(&mut buf);
@@ -1091,7 +1140,7 @@ impl DocxBuilder {
 
         // 1. [Content_Types].xml
         zip.start_file("[Content_Types].xml", opts)?;
-        zip.write_all(build_content_types(has_footnotes, has_png, has_jpg).as_bytes())?;
+        zip.write_all(build_content_types(has_footnotes, &image_exts).as_bytes())?;
 
         // 2. _rels/.rels
         zip.start_file("_rels/.rels", opts)?;
@@ -1142,7 +1191,7 @@ impl DocxBuilder {
 
 fn detect_image_format_and_size(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
     // PNG: 8-byte signature + IHDR chunk (width at 16..20, height at 20..24)
-    if bytes.len() >= 24 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+    if bytes.len() >= 24 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" && &bytes[12..16] == b"IHDR" {
         let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
         let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
         return Some(("png", w, h));
@@ -1177,12 +1226,41 @@ fn detect_image_format_and_size(bytes: &[u8]) -> Option<(&'static str, u32, u32)
             i += seg_len;
         }
     }
+    // GIF: "GIF87a"/"GIF89a" + logical screen width/height (u16 little-endian)
+    if bytes.len() >= 10 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        let w = u16::from_le_bytes([bytes[6], bytes[7]]) as u32;
+        let h = u16::from_le_bytes([bytes[8], bytes[9]]) as u32;
+        return Some(("gif", w, h));
+    }
+    // BMP: "BM" + BITMAPINFOHEADER (size >= 40) with width/height i32 at 18/22 (negative height = top-down)
+    if bytes.len() >= 26
+        && bytes.starts_with(b"BM")
+        && u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]) >= 40
+    {
+        let raw_w = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]);
+        let raw_h = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]);
+        if raw_w > 0 && raw_h != 0 {
+            return Some(("bmp", raw_w as u32, raw_h.unsigned_abs()));
+        }
+    }
     None
 }
 
 // ---------------------------------------------------------------------------
 // OOXML Serialization Helpers
 // ---------------------------------------------------------------------------
+
+/// Visible stand-in for an image that could not be embedded, placed where the image was.
+fn image_placeholder_text(problem: &ImageProblem, url: &str, alt: &str) -> String {
+    let url = url.trim();
+    match problem {
+        ImageProblem::Remote => format!("[Image not embedded (remote link): {url}]"),
+        ImageProblem::Missing if alt.is_empty() => format!("[Missing image: {url}]"),
+        ImageProblem::Missing => format!("[Missing image: {alt} ({url})]"),
+        ImageProblem::Unsupported if alt.is_empty() => format!("[Unsupported image: {url}]"),
+        ImageProblem::Unsupported => format!("[Unsupported image: {alt} ({url})]"),
+    }
+}
 
 fn xml_escape(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -1201,7 +1279,7 @@ fn xml_escape(input: &str) -> String {
     out
 }
 
-fn build_content_types(has_footnotes: bool, has_png: bool, has_jpg: bool) -> String {
+fn build_content_types(has_footnotes: bool, image_exts: &[&str]) -> String {
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -1209,13 +1287,18 @@ fn build_content_types(has_footnotes: bool, has_png: bool, has_jpg: bool) -> Str
   <Default Extension="xml" ContentType="application/xml"/>
 "#,
     );
-    if has_png {
-        xml.push_str(r#"  <Default Extension="png" ContentType="image/png"/>"#);
-        xml.push('\n');
-    }
-    if has_jpg {
-        xml.push_str(r#"  <Default Extension="jpg" ContentType="image/jpeg"/>"#);
-        xml.push('\n');
+    for ext in image_exts {
+        let mime = match *ext {
+            "png" => "image/png",
+            "jpg" => "image/jpeg",
+            "gif" => "image/gif",
+            "bmp" => "image/bmp",
+            _ => continue,
+        };
+        let _ = writeln!(
+            xml,
+            r#"  <Default Extension="{ext}" ContentType="{mime}"/>"#
+        );
     }
     xml.push_str(
         r#"  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
@@ -2058,6 +2141,7 @@ Footnote reference[^1].
         let opts = DocxExportOptions {
             title: Some("With Image".to_string()),
             base_dir: Some(dir.clone()),
+            vault_root: None,
         };
         let bytes = markdown_to_docx_bytes("![Alt text](pic.png)", &opts).unwrap();
         let doc = read_zip_part(&bytes, "word/document.xml");
@@ -2068,5 +2152,162 @@ Footnote reference[^1].
         assert!(ct.contains(r#"Extension="png""#));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Minimal PNG header declaring the given pixel size.
+    fn png_bytes(w: u32, h: u32) -> Vec<u8> {
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&w.to_be_bytes());
+        png.extend_from_slice(&h.to_be_bytes());
+        png.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        png
+    }
+
+    fn zip_names(bytes: &[u8]) -> Vec<String> {
+        let archive = ZipArchive::new(Cursor::new(bytes)).expect("valid zip archive");
+        archive.file_names().map(str::to_string).collect()
+    }
+
+    /// Unique scratch vault directory automatically removed on drop.
+    struct TempDirGuard(PathBuf);
+
+    impl TempDirGuard {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("ccw_docx_{tag}_{}", uuid::Uuid::new_v4()));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn images_fall_back_to_vault_root_with_encoded_names() {
+        let vault_guard = TempDirGuard::new("vault_root");
+        let vault = vault_guard.path();
+        let note_dir = vault.join("chapters");
+        fs::create_dir_all(vault.join("images")).unwrap();
+        fs::create_dir_all(&note_dir).unwrap();
+        fs::write(vault.join("images/Screenshot Demo.png"), png_bytes(4, 3)).unwrap();
+
+        let opts = DocxExportOptions {
+            title: None,
+            base_dir: Some(note_dir),
+            vault_root: Some(vault.to_path_buf()),
+        };
+        let md = "Intro\n\n![Demo](images/Screenshot%20Demo.png)\n";
+        let bytes = markdown_to_docx_bytes(md, &opts).unwrap();
+        let doc = read_zip_part(&bytes, "word/document.xml");
+        assert!(doc.contains("<w:drawing>"));
+        assert!(doc.contains(r#"descr="Demo""#));
+        assert!(zip_names(&bytes).contains(&"word/media/image1.png".to_string()));
+    }
+
+    #[test]
+    fn image_is_embedded_in_place_within_its_paragraph() {
+        let dir = TempDirGuard::new("order");
+        fs::write(dir.path().join("pic.png"), png_bytes(2, 2)).unwrap();
+        let opts = DocxExportOptions {
+            title: None,
+            base_dir: Some(dir.path().to_path_buf()),
+            vault_root: None,
+        };
+        let bytes = markdown_to_docx_bytes("Before ![Pic](pic.png) after", &opts).unwrap();
+        let doc = read_zip_part(&bytes, "word/document.xml");
+        let before = doc.find("Before").unwrap();
+        let drawing = doc.find("<w:drawing>").unwrap();
+        let after = doc.find("after").unwrap();
+        assert!(before < drawing && drawing < after);
+    }
+
+    #[test]
+    fn missing_remote_and_unsupported_images_become_placeholders() {
+        let dir = TempDirGuard::new("graceful");
+        fs::write(dir.path().join("notes.png"), b"not really a png").unwrap();
+        let opts = DocxExportOptions {
+            title: None,
+            base_dir: Some(dir.path().to_path_buf()),
+            vault_root: None,
+        };
+        let md = "![Gone](nope.png)\n\n![Web](https://example.com/a.png)\n\n![Broken](notes.png)\n\n![](missing.jpg)\n";
+        let bytes = markdown_to_docx_bytes(md, &opts).expect("export still succeeds");
+        let doc = read_zip_part(&bytes, "word/document.xml");
+        assert!(!doc.contains("<w:drawing>"));
+        assert!(doc.contains("[Missing image: Gone (nope.png)]"));
+        assert!(doc.contains("[Image not embedded (remote link): https://example.com/a.png]"));
+        assert!(doc.contains("[Unsupported image: Broken (notes.png)]"));
+        assert!(doc.contains("[Missing image: missing.jpg]"));
+        // Placeholder order matches document order.
+        assert!(
+            doc.find("[Missing image: Gone").unwrap() < doc.find("[Image not embedded").unwrap()
+        );
+
+        // Without any base directory, relative images are missing rather than an error.
+        let bytes = markdown_to_docx_bytes("![x](pic.png)", &DocxExportOptions::default()).unwrap();
+        assert!(
+            read_zip_part(&bytes, "word/document.xml").contains("[Missing image: x (pic.png)]")
+        );
+    }
+
+    #[test]
+    fn repeated_images_share_one_media_part_and_title_is_fallback_alt() {
+        let dir = TempDirGuard::new("dedupe");
+        fs::write(dir.path().join("pic.png"), png_bytes(10, 10)).unwrap();
+        let opts = DocxExportOptions {
+            title: None,
+            base_dir: Some(dir.path().to_path_buf()),
+            vault_root: None,
+        };
+        let md = "![One](pic.png)\n\n![Two](./pic.png)\n\n![](pic.png \"Cover art\")\n";
+        let bytes = markdown_to_docx_bytes(md, &opts).unwrap();
+        let media: Vec<_> = zip_names(&bytes)
+            .into_iter()
+            .filter(|n| n.starts_with("word/media/"))
+            .collect();
+        assert_eq!(media, vec!["word/media/image1.png".to_string()]);
+        let doc = read_zip_part(&bytes, "word/document.xml");
+        assert_eq!(doc.matches("<w:drawing>").count(), 3);
+        assert!(doc.contains(r#"descr="Cover art""#));
+    }
+
+    #[test]
+    fn exports_gif_and_bmp_images_with_content_types() {
+        let dir = TempDirGuard::new("gif_bmp");
+        let mut gif = b"GIF89a".to_vec();
+        gif.extend_from_slice(&7u16.to_le_bytes());
+        gif.extend_from_slice(&5u16.to_le_bytes());
+        gif.extend_from_slice(&[0; 8]);
+        fs::write(dir.path().join("anim.gif"), &gif).unwrap();
+
+        let mut bmp = b"BM".to_vec();
+        bmp.extend_from_slice(&[0; 12]); // file size, reserved, pixel offset
+        bmp.extend_from_slice(&40u32.to_le_bytes()); // BITMAPINFOHEADER size
+        bmp.extend_from_slice(&3i32.to_le_bytes()); // width
+        bmp.extend_from_slice(&(-2i32).to_le_bytes()); // height (top-down)
+        fs::write(dir.path().join("scan.bmp"), &bmp).unwrap();
+
+        let opts = DocxExportOptions {
+            title: None,
+            base_dir: Some(dir.path().to_path_buf()),
+            vault_root: None,
+        };
+        let bytes = markdown_to_docx_bytes("![G](anim.gif)\n\n![B](scan.bmp)\n", &opts).unwrap();
+        let names = zip_names(&bytes);
+        assert!(names.contains(&"word/media/image1.gif".to_string()));
+        assert!(names.contains(&"word/media/image2.bmp".to_string()));
+        let ct = read_zip_part(&bytes, "[Content_Types].xml");
+        assert!(ct.contains(r#"Extension="gif" ContentType="image/gif""#));
+        assert!(ct.contains(r#"Extension="bmp" ContentType="image/bmp""#));
     }
 }
