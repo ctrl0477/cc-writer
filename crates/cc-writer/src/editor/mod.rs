@@ -2,6 +2,7 @@
 //! and `ccw_core::vim::VimEngine`.
 
 pub mod canvas;
+pub mod images;
 pub mod layout;
 
 use crate::editor::canvas::EditorCanvasElement;
@@ -51,11 +52,11 @@ use ccw_core::theme::Theme;
 use ccw_core::vault::{
     ArchiveIndex, DocumentComments, PaneController, PaneEffect, PaneEvent, PaneSide, RightTab,
     Vault, VaultTree, clone_snapshot_to_new_file, default_line_anchor_range, delete_snapshot,
-    delete_snippet, find_vault_containing_path, load_archive_index, load_comments_sidecar,
-    load_proof_ignores, read_snapshot_content, read_snippet_content, rename_snapshot_label,
-    rename_snippet_label, resolve_relative_vault_target, restore_snapshot_to_buffer,
-    save_comments_sidecar, save_file_snapshot, save_proof_ignores, save_selection_snippet,
-    strip_md_extension,
+    delete_snippet, find_vault_containing_path, is_markdown_file_name, load_archive_index,
+    load_comments_sidecar, load_proof_ignores, read_snapshot_content, read_snippet_content,
+    rename_snapshot_label, rename_snippet_label, resolve_relative_vault_target,
+    restore_snapshot_to_buffer, save_comments_sidecar, save_file_snapshot, save_proof_ignores,
+    save_selection_snippet, strip_md_extension,
 };
 use ccw_core::vim::{
     ExCommand, KeyCode, KeyInput, Modifiers, MotionLayout, ScrollCommand, StatusMessage, VimConfig,
@@ -224,6 +225,8 @@ pub struct EditorView {
     right_pane: PaneController,
     left_hide_task: Option<Task<()>>,
     right_hide_task: Option<Task<()>>,
+    /// True while a Library drag holds the left pane open (GPUI reports hover as left during drags).
+    left_drag_locked: bool,
     resizing_pane: Option<PaneSide>,
     library_pane: Entity<LibraryPane>,
     tools_pane: Entity<ToolsPane>,
@@ -264,10 +267,12 @@ impl EditorView {
         focus_handle.focus(window);
 
         // Flush pending edits on blur, and keep traffic lights hidden across window state changes.
-        cx.observe_window_activation(window, |view, window, _cx| {
+        cx.observe_window_activation(window, |view, window, cx| {
             crate::macos::hide_window_chrome(window);
             if !window.is_window_active() {
                 view.flush_save();
+            } else if view.layout_cache.invalidate_image_previews() {
+                cx.notify();
             }
         })
         .detach();
@@ -305,6 +310,20 @@ impl EditorView {
             window,
             |this, _pane, event, window, cx| match event {
                 LibraryEvent::OpenNote { path, new_window } => {
+                    // Only Markdown notes are loaded as text; binary assets (images) never are.
+                    if !path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(is_markdown_file_name)
+                    {
+                        this.show_transient_notice(
+                            TransientNotice::Status(StatusMessage::info(
+                                "Only Markdown notes open in the editor",
+                            )),
+                            cx,
+                        );
+                        return;
+                    }
                     if *new_window {
                         let vault_store = cx.global::<AppVaultStore>().0.clone();
                         vault_store.update(cx, |s, cx| s.record_opened_path(path, cx));
@@ -321,7 +340,8 @@ impl EditorView {
                     cx.notify();
                 }
                 LibraryEvent::InteractionLockChanged(locked) => {
-                    let effect = this.left_pane.set_interaction_lock(*locked);
+                    let locked = *locked || this.left_drag_locked;
+                    let effect = this.left_pane.set_interaction_lock(locked);
                     this.handle_pane_effect(PaneSide::Left, effect, window, cx);
                 }
                 LibraryEvent::StatusNotice(msg) => {
@@ -481,10 +501,12 @@ impl EditorView {
             }
             VaultStoreEvent::VaultSwitched => {
                 this.load_doc_comments_and_archives(cx);
+                this.layout_cache.invalidate_image_previews();
                 this.schedule_proof(true, cx);
                 cx.notify();
             }
             VaultStoreEvent::TreeUpdated => {
+                this.layout_cache.invalidate_image_previews();
                 cx.notify();
             }
         })
@@ -524,6 +546,7 @@ impl EditorView {
             right_pane,
             left_hide_task: None,
             right_hide_task: None,
+            left_drag_locked: false,
             resizing_pane: None,
             library_pane,
             tools_pane,
@@ -1257,10 +1280,53 @@ impl EditorView {
         self.right_pane.is_visible() && self.tools_pane.read(cx).active_tab() == RightTab::Stats
     }
 
+    /// Carry Proof ignores across edits made since the cached report so an ignored
+    /// suggestion stays suppressed when typing changes its surrounding context.
+    fn sync_proof_ignores_with_buffer(&mut self, cx: &mut Context<Self>) {
+        let revision = self.buffer.revision();
+        if self.proof_report.revision == revision {
+            return;
+        }
+        if self.proof_report.ignored_diagnostics.is_empty() {
+            self.proof_report.revision = revision;
+            return;
+        }
+        let Some(edits) = self.buffer.byte_edits_since(self.proof_report.revision) else {
+            return;
+        };
+        let res = self.proof_report.remap_ignored_for_edits(
+            &mut self.proof_ignored,
+            &self.buffer,
+            &edits,
+        );
+        self.proof_report.revision = revision;
+        self.finish_proof_ignore_sync(res.ignored_keys_changed, res.report_changed, cx);
+    }
+
+    fn finish_proof_ignore_sync(
+        &mut self,
+        ignored_keys_changed: bool,
+        report_changed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if ignored_keys_changed
+            && let Ok((vault, _rel, doc_key)) = self.ensure_doc_vault_and_key(cx)
+        {
+            let _ = save_proof_ignores(&vault, &doc_key, &self.proof_ignored);
+        }
+        if report_changed {
+            let updated = self.proof_report.clone();
+            self.tools_pane.update(cx, |pane, cx| {
+                pane.set_proof_report(updated, cx);
+            });
+        }
+    }
+
     /// Schedule debounced background Harper proofing (zero UI-thread blocking,
     /// generation-cancelled on every edit, deferred when neither inline underlines
     /// nor the Proof tab are active to maximize battery life in Focus & Low Power Mode).
     pub fn schedule_proof(&mut self, immediate: bool, cx: &mut Context<Self>) {
+        self.sync_proof_ignores_with_buffer(cx);
         let generation = self.proof_generation.fetch_add(1, Ordering::Relaxed) + 1;
         self.proof_task = None;
 
@@ -1450,6 +1516,7 @@ impl EditorView {
         let line_delta = new_newlines - old_newlines;
 
         let _ = self.vim.enter_normal_mode(&mut self.buffer);
+        self.sync_proof_ignores_with_buffer(cx);
         self.buffer.end_edit_group();
         self.buffer.replace_range(edit_range.clone(), &replacement);
         self.buffer.end_edit_group();
@@ -1459,6 +1526,15 @@ impl EditorView {
 
         self.proof_report
             .apply_byte_edit(edit_range, replacement.len(), line_delta);
+        let rekey = self
+            .proof_report
+            .rekey_ignored_from_buffer(&mut self.proof_ignored, &self.buffer);
+        self.proof_report.revision = self.buffer.revision();
+        if rekey.ignored_keys_changed
+            && let Ok((vault, _rel, doc_key)) = self.ensure_doc_vault_and_key(cx)
+        {
+            let _ = save_proof_ignores(&vault, &doc_key, &self.proof_ignored);
+        }
         let updated_report = self.proof_report.clone();
         self.tools_pane.update(cx, |pane, cx| {
             pane.set_proof_report(updated_report, cx);
@@ -1494,6 +1570,7 @@ impl EditorView {
         let new_newlines = replacement.bytes().filter(|&b| b == b'\n').count() as isize;
         let line_delta = new_newlines - old_newlines;
 
+        self.sync_proof_ignores_with_buffer(cx);
         self.buffer.end_edit_group();
         self.buffer.replace_range(edit_range.clone(), &replacement);
         self.buffer.end_edit_group();
@@ -1507,6 +1584,15 @@ impl EditorView {
 
         self.proof_report
             .apply_byte_edit(edit_range, replacement.len(), line_delta);
+        let rekey = self
+            .proof_report
+            .rekey_ignored_from_buffer(&mut self.proof_ignored, &self.buffer);
+        self.proof_report.revision = self.buffer.revision();
+        if rekey.ignored_keys_changed
+            && let Ok((vault, _rel, doc_key)) = self.ensure_doc_vault_and_key(cx)
+        {
+            let _ = save_proof_ignores(&vault, &doc_key, &self.proof_ignored);
+        }
         let updated_report = self.proof_report.clone();
         self.tools_pane.update(cx, |pane, cx| {
             pane.set_proof_report(updated_report, cx);
@@ -2274,7 +2360,7 @@ impl EditorView {
                 let _ = self.vim.enter_normal_mode(&mut self.buffer);
                 self.markdown_cache.invalidate();
                 self.markdown_cache.sync(&self.buffer);
-                self.layout_cache = ParagraphLayoutCache::new();
+                self.layout_cache.reset_for_document();
                 self.scroll_y = 0.0;
                 self.needs_typewriter_align = true;
                 self.desired_x = None;
@@ -2537,6 +2623,10 @@ impl EditorView {
             PaneSide::Right => self.right_pane.apply(event),
         };
         self.handle_pane_effect(side, effect, window, cx);
+        if side == PaneSide::Left && !self.left_pane.is_visible() {
+            self.library_pane
+                .update(cx, |pane, cx| pane.dismiss_context_menu(cx));
+        }
 
         let (pane_visible, pane_locked) = match side {
             PaneSide::Left => (self.left_pane.is_visible(), self.left_pane.interaction_lock),
@@ -2629,6 +2719,10 @@ impl EditorView {
                             }
                         };
                         if is_hidden {
+                            if side == PaneSide::Left {
+                                view.library_pane
+                                    .update(cx, |pane, cx| pane.dismiss_context_menu(cx));
+                            }
                             view.clear_pane_pending_keys(side, cx);
                             if view.is_pane_focused(side, window, cx) && !view.any_modal_open() {
                                 view.focus_handle.focus(window);
@@ -2659,7 +2753,7 @@ impl EditorView {
         self.buffer.reload_from_disk().map_err(|e| e.to_string())?;
         let _ = self.vim.enter_normal_mode(&mut self.buffer);
         self.markdown_cache.sync(&self.buffer);
-        self.layout_cache = ParagraphLayoutCache::new();
+        self.layout_cache.reset_for_document();
         self.external_conflict = None;
         self.needs_typewriter_align = true;
         self.proof_quick_fix = None;
@@ -2754,6 +2848,7 @@ impl EditorView {
         if let Some(target) = updated {
             self.buffer.set_path(Some(target.clone()));
             self.refresh_doc_archives_from_disk(cx);
+            self.layout_cache.invalidate_image_previews();
             self.library_pane.update(cx, |pane, cx| {
                 pane.set_active_file_path(Some(target.clone()), cx);
             });
@@ -2761,6 +2856,11 @@ impl EditorView {
             let state = cx.global::<AppStateGlobal>().0.clone();
             let _ = cx.global::<AppPathsGlobal>().0.save_state(&state);
             cx.notify();
+        } else {
+            // An image or sibling asset may have moved; refresh any inline previews.
+            if self.layout_cache.invalidate_image_previews() {
+                cx.notify();
+            }
         }
     }
 
@@ -2907,6 +3007,7 @@ impl EditorView {
             CanvasClickAction::MoveCursor { byte_offset } => byte_offset,
             CanvasClickAction::ToggleCheckbox { doc_check_byte } => doc_check_byte,
             CanvasClickAction::OpenLink { .. }
+            | CanvasClickAction::OpenLocalFile { .. }
             | CanvasClickAction::OpenWikiLink { .. }
             | CanvasClickAction::JumpToFootnote { .. } => self.buffer.cursor(),
         }
@@ -3021,6 +3122,31 @@ impl EditorView {
                 self.show_transient_notice(
                     TransientNotice::Status(StatusMessage::error(format!(
                         "Failed to open link: {err}"
+                    ))),
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Open a local file (e.g. an image preview) in the system default app.
+    fn open_local_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        match std::process::Command::new("open").arg(path).spawn() {
+            Ok(_) => {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("file")
+                    .to_string();
+                self.show_transient_notice(
+                    TransientNotice::Status(StatusMessage::info(format!("Opened {name}"))),
+                    cx,
+                );
+            }
+            Err(err) => {
+                self.show_transient_notice(
+                    TransientNotice::Status(StatusMessage::error(format!(
+                        "Failed to open file: {err}"
                     ))),
                     cx,
                 );
@@ -3264,7 +3390,7 @@ impl EditorView {
         let _ = self.vim.enter_normal_mode(&mut self.buffer);
         self.markdown_cache.invalidate();
         self.markdown_cache.sync(&self.buffer);
-        self.layout_cache = ParagraphLayoutCache::new();
+        self.layout_cache.reset_for_document();
         self.scroll_y = 0.0;
         self.needs_typewriter_align = true;
         self.desired_x = None;
@@ -3861,6 +3987,11 @@ impl EditorView {
                 self.open_external_url(&url, cx);
                 return;
             }
+            CanvasClickAction::OpenLocalFile { path } => {
+                self.clear_mouse_selection_state();
+                self.open_local_file(&path, cx);
+                return;
+            }
             CanvasClickAction::OpenWikiLink { target } => {
                 self.clear_mouse_selection_state();
                 self.open_wikilink_target(&target, window, cx);
@@ -3961,6 +4092,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.alt_modifier_down = event.modifiers.alt;
+        self.sync_left_drag_lock(window, cx);
 
         if let Some(side) = self.resizing_pane {
             if !event.dragging() {
@@ -4030,7 +4162,54 @@ impl EditorView {
         self.sync_drag_autoscroll(window, cx);
     }
 
-    fn on_mouse_up(&mut self, _event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// Hold the left pane open while a drag is in progress. GPUI reports `on_hover` as left
+    /// for every element during a drag, which would otherwise schedule an auto-hide.
+    fn sync_left_drag_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dragging = cx.has_active_drag();
+        self.set_left_drag_lock(dragging, window, cx);
+    }
+
+    fn set_left_drag_lock(&mut self, dragging: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.left_drag_locked == dragging {
+            return;
+        }
+        self.left_drag_locked = dragging;
+        let locked = dragging || self.library_pane.read(cx).interaction_locked();
+        let effect = self.left_pane.set_interaction_lock(locked);
+        self.handle_pane_effect(PaneSide::Left, effect, window, cx);
+    }
+
+    fn on_mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The drag ends on mouse-up (its handlers run before GPUI clears the drag).
+        // If the pointer was released inside the left pane, restore its hover state before
+        // releasing the drag lock so dropping inside the Library doesn't schedule an auto-hide.
+        if self.left_drag_locked && self.left_pane.is_visible() {
+            let vp = window.viewport_size();
+            let px_x = f32::from(event.position.x);
+            let px_y = f32::from(event.position.y);
+            if px_x >= 0.0
+                && px_x <= self.left_pane.width_px
+                && px_y >= 0.0
+                && px_y <= f32::from(vp.height)
+            {
+                self.apply_pane_event(PaneSide::Left, PaneEvent::PointerEnteredPane, window, cx);
+            }
+        }
+        self.set_left_drag_lock(false, window, cx);
+        self.finish_mouse_up(window, cx);
+    }
+
+    fn on_mouse_up_out(
+        &mut self,
+        _event: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_left_drag_lock(false, window, cx);
+        self.finish_mouse_up(window, cx);
+    }
+
+    fn finish_mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(side) = self.resizing_pane.take() {
             self.apply_pane_event(side, PaneEvent::ResizeEnd, window, cx);
             let state = cx.global::<AppStateGlobal>().0.clone();
@@ -4249,9 +4428,21 @@ impl EditorView {
         let default_dir = base_dir
             .clone()
             .unwrap_or_else(|| cx.global::<AppPathsGlobal>().0.default_export_dir());
+        // Images resolve against the note's folder, then the vault root (as in Rendered mode).
+        let vault_root = self
+            .active_doc_vault
+            .as_ref()
+            .map(|(vault, _)| vault.root().to_path_buf())
+            .or_else(|| {
+                current_doc_path.as_deref().and_then(|path| {
+                    find_vault_containing_path(&cx.global::<AppConfigGlobal>().0, path)
+                        .map(|entry| entry.path.clone())
+                })
+            });
         let opts = DocxExportOptions {
             title: None,
             base_dir,
+            vault_root,
         };
 
         if let Some(raw_path) = path_arg {
@@ -4866,47 +5057,51 @@ impl Render for EditorView {
             .text_color(theme_color(theme.text.primary))
             .key_context("Editor")
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(Self::on_save))
-            .on_action(cx.listener(Self::on_export_docx))
             .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_quick_switcher))
-            .on_action(cx.listener(Self::on_undo))
-            .on_action(cx.listener(Self::on_redo))
-            .on_action(cx.listener(Self::on_copy))
-            .on_action(cx.listener(Self::on_cut))
-            .on_action(cx.listener(Self::on_paste))
-            .on_action(cx.listener(Self::on_select_all))
-            .on_action(cx.listener(Self::on_format_bold))
-            .on_action(cx.listener(Self::on_format_italic))
-            .on_action(cx.listener(Self::on_format_strikethrough))
-            .on_action(cx.listener(Self::on_format_highlight))
-            .on_action(cx.listener(Self::on_format_inline_code))
-            .on_action(cx.listener(Self::on_format_inline_math))
-            .on_action(cx.listener(Self::on_format_link))
-            .on_action(cx.listener(Self::on_format_heading_1))
-            .on_action(cx.listener(Self::on_format_heading_2))
-            .on_action(cx.listener(Self::on_format_heading_3))
-            .on_action(cx.listener(Self::on_format_heading_4))
-            .on_action(cx.listener(Self::on_format_heading_5))
-            .on_action(cx.listener(Self::on_format_heading_6))
-            .on_action(cx.listener(Self::on_format_heading_clear))
-            .on_action(cx.listener(Self::on_format_blockquote))
-            .on_action(cx.listener(Self::on_format_bullet_list))
-            .on_action(cx.listener(Self::on_format_task_list))
-            .on_action(cx.listener(Self::on_format_table))
-            .on_action(cx.listener(Self::on_insert_hr))
-            .on_action(cx.listener(Self::on_insert_code_block))
-            .on_action(cx.listener(Self::on_insert_callout))
-            .on_action(cx.listener(Self::on_insert_table))
-            .on_action(cx.listener(Self::on_insert_math_block))
-            .on_action(cx.listener(Self::on_insert_footnote))
+            // Editor keybinds are suspended while any modal (Quick Switcher, Settings, or Proof
+            // Quick-Fix) is open so shortcuts like Cmd+K don't act on the document underneath.
+            .when(!self.any_modal_open(), |root| {
+                root.on_action(cx.listener(Self::on_save))
+                    .on_action(cx.listener(Self::on_export_docx))
+                    .on_action(cx.listener(Self::on_undo))
+                    .on_action(cx.listener(Self::on_redo))
+                    .on_action(cx.listener(Self::on_copy))
+                    .on_action(cx.listener(Self::on_cut))
+                    .on_action(cx.listener(Self::on_paste))
+                    .on_action(cx.listener(Self::on_select_all))
+                    .on_action(cx.listener(Self::on_format_bold))
+                    .on_action(cx.listener(Self::on_format_italic))
+                    .on_action(cx.listener(Self::on_format_strikethrough))
+                    .on_action(cx.listener(Self::on_format_highlight))
+                    .on_action(cx.listener(Self::on_format_inline_code))
+                    .on_action(cx.listener(Self::on_format_inline_math))
+                    .on_action(cx.listener(Self::on_format_link))
+                    .on_action(cx.listener(Self::on_format_heading_1))
+                    .on_action(cx.listener(Self::on_format_heading_2))
+                    .on_action(cx.listener(Self::on_format_heading_3))
+                    .on_action(cx.listener(Self::on_format_heading_4))
+                    .on_action(cx.listener(Self::on_format_heading_5))
+                    .on_action(cx.listener(Self::on_format_heading_6))
+                    .on_action(cx.listener(Self::on_format_heading_clear))
+                    .on_action(cx.listener(Self::on_format_blockquote))
+                    .on_action(cx.listener(Self::on_format_bullet_list))
+                    .on_action(cx.listener(Self::on_format_task_list))
+                    .on_action(cx.listener(Self::on_format_table))
+                    .on_action(cx.listener(Self::on_insert_hr))
+                    .on_action(cx.listener(Self::on_insert_code_block))
+                    .on_action(cx.listener(Self::on_insert_callout))
+                    .on_action(cx.listener(Self::on_insert_table))
+                    .on_action(cx.listener(Self::on_insert_math_block))
+                    .on_action(cx.listener(Self::on_insert_footnote))
+            })
             .capture_key_down(cx.listener(Self::on_capture_key_down))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up_out))
             .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
             .child(EditorCanvasElement::new(cx.entity()))
             // Invisible top-edge drag region so frameless windows stay movable.
@@ -4986,6 +5181,11 @@ impl Render for EditorView {
                     .border_r_1()
                     .border_color(theme_color(theme.borders.default))
                     .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                        // GPUI reports hover as left as soon as a drag begins; engage the drag
+                        // lock before forwarding PointerLeftPane so auto-hide is never scheduled.
+                        if !*hovered && cx.has_active_drag() {
+                            this.set_left_drag_lock(true, window, cx);
+                        }
                         let ev = if *hovered {
                             PaneEvent::PointerEnteredPane
                         } else {

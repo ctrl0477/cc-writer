@@ -4,7 +4,7 @@
 //! performs safe CRUD with `<doc-key>` migration, and broadcasts changes to all open windows.
 
 use crate::ui::{AppConfigGlobal, AppPathsGlobal, AppStateGlobal};
-use ccw_core::config::VaultEntry;
+use ccw_core::config::{LibrarySortOrder, VaultEntry};
 use ccw_core::vault::{
     Vault, VaultError, VaultTree, VaultWatchEvent, VaultWatcher, create_vault, find_vault_by_name,
     register_vault, remove_vault, resolve_active_vault, set_default_vault,
@@ -77,14 +77,20 @@ impl VaultStore {
         &self.tree
     }
 
+    /// Sort order currently configured for the Library tree.
+    fn library_sort_order(cx: &Context<Self>) -> LibrarySortOrder {
+        cx.global::<AppConfigGlobal>().0.library.sort_order
+    }
+
     pub fn rescan(&mut self, cx: &mut Context<Self>) {
         if let Some(vault) = self.vault()
-            && let Ok(tree) = vault.scan_tree()
+            && let Ok(mut tree) = VaultTree::scan(vault.root())
         {
             self.last_opened = vault
                 .load_metadata()
                 .map(|m| m.last_opened)
                 .unwrap_or_default();
+            tree.sort(Self::library_sort_order(cx), &self.last_opened);
             self.tree = tree;
             cx.emit(VaultStoreEvent::TreeUpdated);
             cx.notify();
@@ -92,7 +98,7 @@ impl VaultStore {
     }
 
     /// Record that a vault-relative note or folder was just opened, persist to `vault.toml`,
-    /// and re-sort the in-memory tree by recency immediately.
+    /// and re-sort the in-memory tree immediately when recency sorting is active.
     pub fn record_opened_rel(&mut self, rel_path: &str, cx: &mut Context<Self>) {
         if rel_path.is_empty() {
             return;
@@ -109,7 +115,19 @@ impl VaultStore {
 
         self.last_opened.insert(rel_path.to_string(), ts);
         let _ = vault.record_last_opened(rel_path, ts);
-        self.tree.sort_by_recency(&self.last_opened);
+        let order = Self::library_sort_order(cx);
+        if order == LibrarySortOrder::RecentlyOpened {
+            self.tree.sort(order, &self.last_opened);
+            cx.emit(VaultStoreEvent::TreeUpdated);
+            cx.notify();
+        }
+    }
+
+    /// Re-sort the in-memory Library tree using the currently configured sort order.
+    /// Call after the Library sort setting changes so every window updates immediately.
+    pub fn resort(&mut self, cx: &mut Context<Self>) {
+        self.tree
+            .sort(Self::library_sort_order(cx), &self.last_opened);
         cx.emit(VaultStoreEvent::TreeUpdated);
         cx.notify();
     }
@@ -400,7 +418,9 @@ impl VaultStore {
             .load_metadata()
             .map(|m| m.last_opened)
             .unwrap_or_default();
-        self.tree = vault.scan_tree().unwrap_or_default();
+        let mut tree = VaultTree::scan(vault.root()).unwrap_or_default();
+        tree.sort(Self::library_sort_order(cx), &self.last_opened);
+        self.tree = tree;
 
         if let Ok((watcher, rx)) = VaultWatcher::start(&entry.path) {
             self.watcher = Some(watcher);
