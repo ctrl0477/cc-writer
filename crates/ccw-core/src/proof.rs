@@ -5,6 +5,7 @@
 //! suggestion application, and live byte-range adjustment are all unit-tested
 //! headlessly.
 
+use crate::buffer::{ByteEdit, TextBuffer};
 use crate::config::{EnglishDialect, ProofingConfig};
 use crate::markdown::scan_frontmatter;
 use harper_core::linting::{FlatConfig, Lint, LintGroup, LintKind, Suggestion};
@@ -398,6 +399,122 @@ impl ProofReport {
         ignored.len() != before
     }
 
+    /// Carry ignored diagnostics across buffer edits so their suppression keys follow the text.
+    ///
+    /// `edits` are the byte edits applied since the last sync and `buffer` holds the document
+    /// after them. Ignored instances untouched by the edits keep their position, and their
+    /// context snippet is recomputed from `buffer` (without allocating the full document text)
+    /// so `ignored` is re-keyed to match. Instances whose own text was edited are dropped.
+    pub fn remap_ignored_for_edits(
+        &mut self,
+        ignored: &mut HashSet<IgnoreKey>,
+        buffer: &TextBuffer,
+        edits: &[ByteEdit],
+    ) -> RemapIgnoredResult {
+        let mut report_changed = false;
+        for edit in edits {
+            let edit_start = edit.byte_offset;
+            let edit_end = edit.byte_offset + edit.deleted_len;
+            let delta = edit.inserted_len as isize - edit.deleted_len as isize;
+            let before_len = self.ignored_diagnostics.len();
+            self.ignored_diagnostics.retain_mut(|diag| {
+                let range = diag.byte_range.clone();
+                let shifts = if edit.deleted_len == 0 {
+                    edit_start <= range.start
+                } else {
+                    edit_end <= range.start
+                };
+                if shifts {
+                    if delta != 0 {
+                        diag.byte_range.start = range.start.saturating_add_signed(delta);
+                        diag.byte_range.end = range.end.saturating_add_signed(delta);
+                        report_changed = true;
+                    }
+                    true
+                } else {
+                    edit_start >= range.end
+                }
+            });
+            if self.ignored_diagnostics.len() != before_len {
+                report_changed = true;
+            }
+        }
+
+        let rekey = self.rekey_ignored_from_buffer(ignored, buffer);
+        RemapIgnoredResult {
+            ignored_keys_changed: rekey.ignored_keys_changed,
+            report_changed: report_changed || rekey.report_changed,
+        }
+    }
+
+    /// Recompute context snippets and line numbers for all cached `ignored_diagnostics` against
+    /// `buffer` and re-key `ignored` accordingly. Safe when multiple ignored diagnostics share
+    /// the same pre-edit `IgnoreKey`.
+    pub fn rekey_ignored_from_buffer(
+        &mut self,
+        ignored: &mut HashSet<IgnoreKey>,
+        buffer: &TextBuffer,
+    ) -> RemapIgnoredResult {
+        let rope = buffer.rope();
+        let before_len = self.ignored_diagnostics.len();
+        let mut report_changed = false;
+        let mut candidates_to_remove: Vec<IgnoreKey> = Vec::new();
+        let mut keys_to_insert: Vec<IgnoreKey> = Vec::new();
+        let mut surviving_keys: HashSet<IgnoreKey> = HashSet::new();
+
+        self.ignored_diagnostics.retain_mut(|diag| {
+            if !rope_matches_str(rope, &diag.byte_range, &diag.offending_text) {
+                return false;
+            }
+            let old_key = diag.ignore_key();
+            let was_ignored = ignored.contains(&old_key);
+            let new_snippet = extract_context_snippet_from_rope(
+                rope,
+                diag.byte_range.clone(),
+                IGNORE_CONTEXT_RADIUS_CHARS,
+            );
+            let new_line = buffer.byte_to_line(diag.byte_range.start);
+            if diag.context_snippet != new_snippet || diag.line != new_line {
+                diag.context_snippet = new_snippet;
+                diag.line = new_line;
+                report_changed = true;
+            }
+            let new_key = diag.ignore_key();
+            if was_ignored {
+                if old_key != new_key {
+                    candidates_to_remove.push(old_key);
+                    keys_to_insert.push(new_key.clone());
+                }
+                surviving_keys.insert(new_key);
+            }
+            true
+        });
+
+        if self.ignored_diagnostics.len() != before_len {
+            report_changed = true;
+        }
+
+        let mut ignored_keys_changed = false;
+        for key in keys_to_insert {
+            if ignored.insert(key) {
+                ignored_keys_changed = true;
+            }
+        }
+        for old_key in candidates_to_remove {
+            if !surviving_keys.contains(&old_key) && ignored.remove(&old_key) {
+                ignored_keys_changed = true;
+            }
+        }
+
+        self.ignored_diagnostics
+            .sort_by_key(|d| (d.byte_range.start, d.byte_range.end));
+
+        RemapIgnoredResult {
+            ignored_keys_changed,
+            report_changed,
+        }
+    }
+
     /// Immediately adjust cached diagnostic byte ranges after an in-app edit
     /// (`edit_range` replaced by `replacement_len` bytes, with `line_delta` net newlines)
     /// so sequential suggestion fixes stay accurately aligned before the next
@@ -731,7 +848,11 @@ pub fn analyze_document(
                 }
 
                 let offending_text = full_text[start_byte..end_byte].to_string();
-                let context_snippet = extract_context_snippet(full_text, start_byte..end_byte, 20);
+                let context_snippet = extract_context_snippet(
+                    full_text,
+                    start_byte..end_byte,
+                    IGNORE_CONTEXT_RADIUS_CHARS,
+                );
                 let line = byte_to_line_index(&line_starts, start_byte);
                 let severity = DiagnosticSeverity::from_lint_kind(lint.lint_kind);
                 let can_add_to_dictionary =
@@ -853,6 +974,43 @@ fn byte_to_line_index(line_starts: &[usize], byte_offset: usize) -> usize {
     line_starts
         .partition_point(|&start| start <= byte_offset)
         .saturating_sub(1)
+}
+
+/// Characters of surrounding text captured on each side of a diagnostic for its ignore key.
+const IGNORE_CONTEXT_RADIUS_CHARS: usize = 20;
+
+/// Outcome of remapping ignored diagnostics across buffer edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RemapIgnoredResult {
+    /// `true` if the persisted `ignored` key set changed and should be saved.
+    pub ignored_keys_changed: bool,
+    /// `true` if `ProofReport::ignored_diagnostics` changed (positions, lines, snippets, or count).
+    pub report_changed: bool,
+}
+
+fn rope_matches_str(rope: &ropey::Rope, range: &Range<usize>, expected: &str) -> bool {
+    if range.end > rope.len_bytes() || range.end.saturating_sub(range.start) != expected.len() {
+        return false;
+    }
+    rope.get_byte_slice(range.clone())
+        .is_some_and(|slice| slice == expected)
+}
+
+fn extract_context_snippet_from_rope(
+    rope: &ropey::Rope,
+    range: Range<usize>,
+    radius_chars: usize,
+) -> String {
+    let start_char = rope.byte_to_char(range.start);
+    let end_char = rope.byte_to_char(range.end);
+    let prefix_start = start_char.saturating_sub(radius_chars);
+    let suffix_end = (end_char + radius_chars).min(rope.len_chars());
+    format!(
+        "{}|{}|{}",
+        rope.slice(prefix_start..start_char),
+        rope.slice(start_char..end_char),
+        rope.slice(end_char..suffix_end),
+    )
 }
 
 fn extract_context_snippet(text: &str, range: Range<usize>, radius_chars: usize) -> String {
@@ -1231,6 +1389,105 @@ Café — “quoted” text has a mispeled word here.\n";
             assert!(text.is_char_boundary(d.byte_range.start));
             assert!(text.is_char_boundary(d.byte_range.end));
         }
+    }
+
+    #[test]
+    fn ignored_suggestions_stay_suppressed_after_nearby_edits() {
+        let text = "The blorptastic fox saw another blorptastic wolf.";
+        let mut req = default_request(text);
+        let initial = analyze_document(&req, None).unwrap();
+        let first_key = initial
+            .diagnostics
+            .iter()
+            .find(|d| d.offending_text == "blorptastic")
+            .unwrap()
+            .ignore_key();
+        req.ignored.insert(first_key.clone());
+        let mut report = analyze_document(&req, None).unwrap();
+        assert_eq!(report.ignored_diagnostics.len(), 1);
+
+        // Insert "very " before the ignored word: its context snippet changes.
+        let edited = "The very blorptastic fox saw another blorptastic wolf.";
+        let edited_buf = TextBuffer::from_str(edited);
+        let edit = crate::buffer::ByteEdit {
+            revision: 2,
+            byte_offset: 4,
+            deleted_len: 0,
+            inserted_len: 5,
+        };
+        let mut ignored = req.ignored.clone();
+        let res = report.remap_ignored_for_edits(&mut ignored, &edited_buf, &[edit]);
+        assert!(res.ignored_keys_changed);
+        assert!(res.report_changed);
+        assert!(!ignored.contains(&first_key));
+        assert_eq!(report.ignored_diagnostics.len(), 1);
+        assert_eq!(report.ignored_diagnostics[0].byte_range, 9..20);
+
+        // Re-running Harper on the edited text keeps the instance suppressed and the key alive.
+        req.text = edited.to_string();
+        req.ignored = ignored.clone();
+        let rerun = analyze_document(&req, None).unwrap();
+        assert_eq!(rerun.ignored_diagnostics.len(), 1);
+        assert_eq!(rerun.diagnostics.len(), 1);
+        assert!(!rerun.prune_stale_ignores(&mut ignored, &req.config));
+        assert!(ignored.contains(&rerun.ignored_diagnostics[0].ignore_key()));
+
+        // Editing the ignored word itself drops the instance (its text no longer matches).
+        let mut ignored2 = req.ignored.clone();
+        let edit2 = crate::buffer::ByteEdit {
+            revision: 3,
+            byte_offset: 9,
+            deleted_len: 1,
+            inserted_len: 1,
+        };
+        let changed_buf =
+            TextBuffer::from_str("The very Xlorptastic fox saw another blorptastic wolf.");
+        let res2 = report.remap_ignored_for_edits(&mut ignored2, &changed_buf, &[edit2]);
+        assert!(!res2.ignored_keys_changed);
+        assert!(res2.report_changed);
+        assert!(report.ignored_diagnostics.is_empty());
+    }
+
+    #[test]
+    fn duplicate_ignore_keys_stay_suppressed_when_one_or_both_contexts_change() {
+        // Two identical sentences with >20 identical chars on each side share one IgnoreKey.
+        let sentence = "Some long matching prefix before blorptastic and a long matching suffix.";
+        let text = format!("{sentence}\n\n{sentence}\n");
+        let mut req = default_request(&text);
+        let initial = analyze_document(&req, None).unwrap();
+        let shared_key = initial
+            .diagnostics
+            .iter()
+            .find(|d| d.offending_text == "blorptastic")
+            .unwrap()
+            .ignore_key();
+        req.ignored.insert(shared_key.clone());
+        let mut report = analyze_document(&req, None).unwrap();
+        assert_eq!(report.ignored_diagnostics.len(), 2);
+
+        // Edit near the first occurrence only: both the old key (second) and new key (first) stay.
+        let first_before = text.find("before").unwrap();
+        let mut buf = TextBuffer::from_str(&text);
+        buf.replace_range(first_before..(first_before + 6), "around");
+        let edits = buf.byte_edits_since(0).unwrap();
+        let mut ignored = req.ignored.clone();
+        let res = report.remap_ignored_for_edits(&mut ignored, &buf, &edits);
+        assert!(res.ignored_keys_changed);
+        assert_eq!(ignored.len(), 2);
+        assert!(ignored.contains(&shared_key));
+
+        // Now edit near both occurrences differently from a fresh shared state: both re-key cleanly.
+        let mut report2 = analyze_document(&req, None).unwrap();
+        let mut buf2 = TextBuffer::from_str(&text);
+        let second_before = text.rfind("before").unwrap();
+        buf2.replace_range(second_before..(second_before + 6), "behind");
+        buf2.replace_range(first_before..(first_before + 6), "around");
+        let edits2 = buf2.byte_edits_since(0).unwrap();
+        let mut ignored2 = req.ignored.clone();
+        let res2 = report2.remap_ignored_for_edits(&mut ignored2, &buf2, &edits2);
+        assert!(res2.ignored_keys_changed);
+        assert_eq!(ignored2.len(), 2);
+        assert!(!ignored2.contains(&shared_key));
     }
 
     #[test]
