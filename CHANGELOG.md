@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Built-in `Gruvbox` theme (dark, medium contrast), available in Settings and via `:theme Gruvbox` alongside `One Dark`, `One Light`, and `Bamboo`.
+
 ## [0.2.1] - 2026-12-19
 
 ### Fixed
