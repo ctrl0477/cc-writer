@@ -47,14 +47,26 @@ fn hex_val(b: u8) -> Option<u8> {
 
 /// Strip a case-insensitive `file://` (or `file://localhost`) prefix from a local image URL.
 fn strip_file_url_prefix(raw: &str) -> &str {
-    if raw.len() >= 7 && raw[..7].eq_ignore_ascii_case("file://") {
-        let rest = &raw[7..];
-        if rest.len() >= 10 && rest[..10].eq_ignore_ascii_case("localhost/") {
-            return &rest[9..];
-        }
-        return rest;
+    // Compare raw bytes so a multi-byte character near the start never splits a `&str` slice.
+    let Some(rest) = strip_ascii_prefix_ci(raw, "file://") else {
+        return raw;
+    };
+    // Keep the leading `/` of the absolute path after `localhost`.
+    if strip_ascii_prefix_ci(rest, "localhost/").is_some() {
+        return &rest["localhost".len()..];
     }
-    raw
+    rest
+}
+
+/// Strip an ASCII `prefix` (case-insensitive) without slicing inside a UTF-8 character.
+fn strip_ascii_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.as_bytes().get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix.as_bytes()) {
+        // `prefix` is ASCII, so its length is a char boundary in `s` once the bytes match.
+        Some(&s[prefix.len()..])
+    } else {
+        None
+    }
 }
 
 /// Candidate file locations for a local image reference, in lookup order.
@@ -143,6 +155,24 @@ mod tests {
         );
         assert_eq!(percent_decode_path("100%.png"), "100%.png");
         assert_eq!(percent_decode_path("a%zzb.png"), "a%zzb.png");
+    }
+
+    #[test]
+    fn multibyte_paths_near_the_prefix_do_not_panic() {
+        for url in [
+            "ab写真.png",
+            "abcdef写真.png",
+            "file://写真.png",
+            "file://ab写真.png",
+        ] {
+            let _ = image_path_candidates(url, Some(Path::new("/vault")), None);
+        }
+        assert_eq!(strip_file_url_prefix("ab写真.png"), "ab写真.png");
+        assert_eq!(strip_file_url_prefix("file://ab写真.png"), "ab写真.png");
+        assert_eq!(
+            strip_file_url_prefix("FILE://localhost/写真.png"),
+            "/写真.png"
+        );
     }
 
     #[test]

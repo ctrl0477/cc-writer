@@ -4,6 +4,11 @@
 //! [`ccw_core::vault::resolve_local_image`]). Decoded pixels are cached per absolute path and
 //! invalidated when the file's modified time or size changes. Remote URLs are never fetched;
 //! missing or undecodable files become explicit card states instead of errors.
+//!
+//! Decoding never runs on the render path: [`ImagePreviewStore::status`] queues a
+//! [`ImageDecodeRequest`] and reports [`ImageStatus::Loading`]; the editor decodes queued files
+//! on a background thread with [`decode_file`] and hands the result back through
+//! [`ImagePreviewStore::finish_decode`].
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -39,6 +44,16 @@ pub struct DecodedImage {
     pub height: u32,
 }
 
+/// File modified time and size, used to notice edits on disk.
+pub type FileStamp = (Option<SystemTime>, u64);
+
+/// A file that must be decoded off the render path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageDecodeRequest {
+    pub path: PathBuf,
+    pub stamp: FileStamp,
+}
+
 /// Outcome of resolving one image reference for display.
 #[derive(Clone)]
 pub enum ImageStatus {
@@ -46,6 +61,13 @@ pub enum ImageStatus {
     Ready {
         decoded: DecodedImage,
         path: PathBuf,
+    },
+    /// File found; its pixels are being decoded in the background. `size` holds the original
+    /// pixel size when an earlier decode of the same file revision is known, so the card can
+    /// reserve its final height.
+    Loading {
+        path: PathBuf,
+        size: Option<(u32, u32)>,
     },
     /// No candidate file exists on disk.
     Missing,
@@ -56,12 +78,26 @@ pub enum ImageStatus {
 }
 
 struct CachedFile {
-    stamp: (Option<SystemTime>, u64),
+    stamp: FileStamp,
     decoded: Option<DecodedImage>,
     last_used: u64,
 }
 
+impl CachedFile {
+    /// `true` when nothing outside the cache (such as a shaped image card) still holds the
+    /// decoded pixels, so dropping the entry really frees them and their GPU tile.
+    fn is_unreferenced(&self) -> bool {
+        self.decoded
+            .as_ref()
+            .is_none_or(|d| Arc::strong_count(&d.image) == 1)
+    }
+}
+
 /// Per-editor bounded LRU cache of decoded image previews.
+///
+/// Only entries that no image card still references are evicted, so the canvas never releases
+/// the GPU tile of a picture it is about to paint. Callers keep memory bounded by releasing the
+/// previews of off-screen cards when [`Self::over_capacity`] reports `true`.
 #[derive(Default)]
 pub struct ImagePreviewStore {
     roots: ImageRoots,
@@ -69,6 +105,13 @@ pub struct ImagePreviewStore {
     use_clock: u64,
     /// Images replaced or evicted from the cache; the canvas releases their GPU tiles.
     retired: Vec<Arc<RenderImage>>,
+    /// Decodes in flight, keyed by path, with the file revision being decoded.
+    pending: HashMap<PathBuf, FileStamp>,
+    /// Decodes queued since the last [`Self::take_decode_requests`].
+    requests: Vec<ImageDecodeRequest>,
+    /// Original pixel size of every decoded file revision, kept after eviction (a few bytes
+    /// each) so a card being decoded again reserves the right height.
+    known_sizes: HashMap<PathBuf, (FileStamp, u32, u32)>,
 }
 
 impl ImagePreviewStore {
@@ -82,12 +125,16 @@ impl ImagePreviewStore {
     }
 
     /// Clear all cached previews (e.g. when switching documents) and retire their GPU textures.
+    /// Decodes still in flight are forgotten, so their results are discarded when they arrive.
     pub fn clear(&mut self) {
         for (_, cached) in self.files.drain() {
             if let Some(decoded) = cached.decoded {
                 self.retired.push(decoded.image);
             }
         }
+        self.pending.clear();
+        self.requests.clear();
+        self.known_sizes.clear();
     }
 
     /// Resolve and load one Markdown image destination.
@@ -114,43 +161,91 @@ impl ImagePreviewStore {
         self.use_clock = self.use_clock.wrapping_add(1);
         let tick = self.use_clock;
 
-        let fresh = if let Some(cached) = self.files.get_mut(&path)
-            && cached.stamp == stamp
-        {
+        if let Some(cached) = self.files.get_mut(&path) {
             cached.last_used = tick;
-            true
-        } else {
-            false
-        };
-
-        if !fresh {
-            let decoded = decode_file(&path);
-            if let Some(old) = self.files.insert(
-                path.clone(),
-                CachedFile {
-                    stamp,
-                    decoded,
-                    last_used: tick,
-                },
-            ) && let Some(old_decoded) = old.decoded
-            {
-                self.retired.push(old_decoded.image);
+            if cached.stamp == stamp {
+                return match cached.decoded.clone() {
+                    Some(decoded) => ImageStatus::Ready { decoded, path },
+                    None => ImageStatus::Unreadable { path },
+                };
             }
-            self.evict_if_over_capacity(&path);
         }
 
-        match self.files.get(&path).and_then(|c| c.decoded.clone()) {
-            Some(decoded) => ImageStatus::Ready { decoded, path },
-            None => ImageStatus::Unreadable { path },
+        // Not decoded yet, or edited on disk since: decode off the render path.
+        if self.pending.get(&path) != Some(&stamp) {
+            self.pending.insert(path.clone(), stamp);
+            self.requests.push(ImageDecodeRequest {
+                path: path.clone(),
+                stamp,
+            });
         }
+        // Keep showing the previous picture of an edited file until the new one is ready.
+        if let Some(decoded) = self.files.get(&path).and_then(|c| c.decoded.clone()) {
+            return ImageStatus::Ready { decoded, path };
+        }
+        let size = self
+            .known_sizes
+            .get(&path)
+            .filter(|(known_stamp, _, _)| *known_stamp == stamp)
+            .map(|&(_, w, h)| (w, h));
+        ImageStatus::Loading { path, size }
     }
 
-    fn evict_if_over_capacity(&mut self, keep: &Path) {
+    /// Drain the decodes queued since the last call. Run each with [`decode_file`] off the
+    /// render path and report it back with [`Self::finish_decode`].
+    pub fn take_decode_requests(&mut self) -> Vec<ImageDecodeRequest> {
+        std::mem::take(&mut self.requests)
+    }
+
+    /// Store the result of a background decode. Returns `true` when it was accepted, in which
+    /// case image cards must be reshaped to show it. Results for a revision that is no longer
+    /// awaited (the file changed again, or the cache was cleared) are dropped.
+    pub fn finish_decode(
+        &mut self,
+        request: ImageDecodeRequest,
+        decoded: Option<DecodedImage>,
+    ) -> bool {
+        let ImageDecodeRequest { path, stamp } = request;
+        if self.pending.get(&path) != Some(&stamp) {
+            return false;
+        }
+        self.pending.remove(&path);
+        if let Some(d) = &decoded {
+            self.known_sizes
+                .insert(path.clone(), (stamp, d.width, d.height));
+        }
+        self.use_clock = self.use_clock.wrapping_add(1);
+        if let Some(old) = self.files.insert(
+            path,
+            CachedFile {
+                stamp,
+                decoded,
+                last_used: self.use_clock,
+            },
+        ) && let Some(old_decoded) = old.decoded
+        {
+            self.retired.push(old_decoded.image);
+        }
+        // No eviction here: the card waiting for this picture has not been reshaped yet, so the
+        // new entry is still unreferenced. The canvas evicts once per frame, after shaping.
+        true
+    }
+
+    /// `true` while more previews are held than the cache allows, because image cards still
+    /// reference them. Callers should release the previews of off-screen cards and then call
+    /// [`Self::evict_unreferenced`].
+    pub fn over_capacity(&self) -> bool {
+        self.files.len() > MAX_CACHED_IMAGES
+    }
+
+    /// Evict least recently used entries that no image card references until the cache is
+    /// back under its limit (or nothing more can be evicted).
+    pub fn evict_unreferenced(&mut self) {
         while self.files.len() > MAX_CACHED_IMAGES {
             let victim = self
                 .files
                 .iter()
-                .filter(|(p, _)| p.as_path() != keep)
+                .filter(|(_, entry)| entry.is_unreferenced())
                 .min_by_key(|(_, entry)| entry.last_used)
                 .map(|(p, _)| p.clone());
             let Some(victim) = victim else {
@@ -171,8 +266,9 @@ impl ImagePreviewStore {
 }
 
 /// Decode a file into BGRA pixels (gpui's native layout), honoring EXIF orientation.
-/// Returns `None` when the format is unsupported or corrupt.
-fn decode_file(path: &Path) -> Option<DecodedImage> {
+/// Returns `None` when the format is unsupported or corrupt. Slow for large photos: call it
+/// from a background thread, never while rendering.
+pub fn decode_file(path: &Path) -> Option<DecodedImage> {
     let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let mut decoder = reader.into_decoder().ok()?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
@@ -226,6 +322,20 @@ mod tests {
         }
     }
 
+    /// Resolve `url` the way the editor does across frames: ask, decode queued files, ask again.
+    fn load(store: &mut ImagePreviewStore, url: &str) -> ImageStatus {
+        let first = store.status(url);
+        let requests = store.take_decode_requests();
+        if requests.is_empty() {
+            return first;
+        }
+        for request in requests {
+            let decoded = decode_file(&request.path);
+            store.finish_decode(request, decoded);
+        }
+        store.status(url)
+    }
+
     fn store_for(note_dir: &Path) -> ImagePreviewStore {
         let mut store = ImagePreviewStore::default();
         store.set_roots(ImageRoots {
@@ -243,7 +353,7 @@ mod tests {
         pixels.save(dir.0.join("red.png")).unwrap();
 
         let mut store = store_for(&dir.0);
-        match store.status("red.png") {
+        match load(&mut store, "red.png") {
             ImageStatus::Ready { decoded, .. } => {
                 assert_eq!((decoded.width, decoded.height), (40, 20));
                 let bytes = decoded.image.as_bytes(0).expect("frame 0");
@@ -261,18 +371,21 @@ mod tests {
         std::fs::write(dir.0.join("notes.png"), b"not really a png").unwrap();
         let mut store = store_for(&dir.0);
 
-        assert!(matches!(store.status("absent.png"), ImageStatus::Missing));
-        assert!(matches!(store.status(""), ImageStatus::Missing));
         assert!(matches!(
-            store.status("https://example.com/a.png"),
+            load(&mut store, "absent.png"),
+            ImageStatus::Missing
+        ));
+        assert!(matches!(load(&mut store, ""), ImageStatus::Missing));
+        assert!(matches!(
+            load(&mut store, "https://example.com/a.png"),
             ImageStatus::Remote
         ));
         assert!(matches!(
-            store.status("data:image/png;base64,AAAA"),
+            load(&mut store, "data:image/png;base64,AAAA"),
             ImageStatus::Remote
         ));
         assert!(matches!(
-            store.status("notes.png"),
+            load(&mut store, "notes.png"),
             ImageStatus::Unreadable { .. }
         ));
     }
@@ -284,14 +397,17 @@ mod tests {
             .save(dir.0.join("pic.png"))
             .unwrap();
         let mut store = store_for(&dir.0);
-        assert!(matches!(store.status("pic.png"), ImageStatus::Ready { .. }));
+        assert!(matches!(
+            load(&mut store, "pic.png"),
+            ImageStatus::Ready { .. }
+        ));
         assert!(store.take_retired().is_empty());
 
         // A different size changes the stamp, so the file is decoded again.
         RgbaImage::from_pixel(16, 4, Rgba([0, 0, 255, 255]))
             .save(dir.0.join("pic.png"))
             .unwrap();
-        match store.status("pic.png") {
+        match load(&mut store, "pic.png") {
             ImageStatus::Ready { decoded, .. } => {
                 assert_eq!((decoded.width, decoded.height), (16, 4));
             }
@@ -308,7 +424,7 @@ mod tests {
             .save(dir.0.join("wide.png"))
             .unwrap();
         let mut store = store_for(&dir.0);
-        match store.status("wide.png") {
+        match load(&mut store, "wide.png") {
             ImageStatus::Ready { decoded, .. } => {
                 assert_eq!(decoded.width, MAX_DECODE_EDGE_PX + 100);
                 let bytes = decoded.image.as_bytes(0).unwrap();
@@ -316,6 +432,85 @@ mod tests {
             }
             _ => panic!("expected ready preview"),
         }
+    }
+
+    #[test]
+    fn decoding_is_deferred_and_reported_once() {
+        let dir = Scratch::new("deferred");
+        RgbaImage::from_pixel(6, 3, Rgba([1, 2, 3, 255]))
+            .save(dir.0.join("pic.png"))
+            .unwrap();
+        let mut store = store_for(&dir.0);
+
+        // The render path never decodes: it queues one request and reports Loading.
+        assert!(matches!(
+            store.status("pic.png"),
+            ImageStatus::Loading { size: None, .. }
+        ));
+        assert!(matches!(
+            store.status("pic.png"),
+            ImageStatus::Loading { .. }
+        ));
+        let requests = store.take_decode_requests();
+        assert_eq!(requests.len(), 1);
+
+        let decoded = decode_file(&requests[0].path);
+        assert!(store.finish_decode(requests[0].clone(), decoded.clone()));
+        assert!(matches!(store.status("pic.png"), ImageStatus::Ready { .. }));
+        assert!(store.take_decode_requests().is_empty());
+
+        // A result for a revision nobody waits for any more is dropped.
+        assert!(!store.finish_decode(requests[0].clone(), decoded));
+    }
+
+    #[test]
+    fn results_arriving_after_clear_are_discarded() {
+        let dir = Scratch::new("cleared");
+        RgbaImage::from_pixel(2, 2, Rgba([1, 2, 3, 255]))
+            .save(dir.0.join("pic.png"))
+            .unwrap();
+        let mut store = store_for(&dir.0);
+        let _ = store.status("pic.png");
+        let request = store.take_decode_requests().remove(0);
+        store.clear();
+        let decoded = decode_file(&request.path);
+        assert!(!store.finish_decode(request, decoded));
+        assert!(store.take_retired().is_empty());
+    }
+
+    #[test]
+    fn eviction_skips_previews_still_held_by_cards() {
+        let dir = Scratch::new("evict");
+        let mut store = store_for(&dir.0);
+        let mut held = Vec::new();
+        for i in 0..(MAX_CACHED_IMAGES + 4) {
+            let name = format!("p{i}.png");
+            RgbaImage::from_pixel(2, 2, Rgba([i as u8, 0, 0, 255]))
+                .save(dir.0.join(&name))
+                .unwrap();
+            if let ImageStatus::Ready { decoded, .. } = load(&mut store, &name) {
+                // Every card still shows its picture: nothing may be retired.
+                held.push(decoded);
+            }
+        }
+        assert_eq!(held.len(), MAX_CACHED_IMAGES + 4);
+        assert!(store.take_retired().is_empty());
+        assert!(store.over_capacity());
+
+        // Once cards let go of their previews, the oldest ones are evicted down to the limit.
+        held.clear();
+        store.evict_unreferenced();
+        assert!(!store.over_capacity());
+        assert_eq!(store.take_retired().len(), 4);
+
+        // An evicted file reloads at its known size while it is decoded again.
+        assert!(matches!(
+            store.status("p0.png"),
+            ImageStatus::Loading {
+                size: Some((2, 2)),
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -339,8 +534,14 @@ mod tests {
             .save(dir.0.join("b.png"))
             .unwrap();
         let mut store = store_for(&dir.0);
-        assert!(matches!(store.status("a.png"), ImageStatus::Ready { .. }));
-        assert!(matches!(store.status("b.png"), ImageStatus::Ready { .. }));
+        assert!(matches!(
+            load(&mut store, "a.png"),
+            ImageStatus::Ready { .. }
+        ));
+        assert!(matches!(
+            load(&mut store, "b.png"),
+            ImageStatus::Ready { .. }
+        ));
         store.clear();
         assert_eq!(store.take_retired().len(), 2);
         assert!(store.take_retired().is_empty());

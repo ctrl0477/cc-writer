@@ -12,6 +12,7 @@ workspace = true
 chrono.workspace = true
 dirs.workspace = true
 harper-core.workspace = true
+image.workspace = true
 notify.workspace = true
 nucleo-matcher.workspace = true
 pulldown-cmark.workspace = true

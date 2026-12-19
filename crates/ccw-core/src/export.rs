@@ -1075,11 +1075,20 @@ impl DocxBuilder {
         if let Some(existing) = self.embedded_by_path.get(&key) {
             return Ok(existing.clone());
         }
-        let bytes = fs::read(&found).map_err(|_| ImageProblem::Unsupported)?;
-        let (ext, px_w, px_h) =
+        let mut bytes = fs::read(&found).map_err(|_| ImageProblem::Unsupported)?;
+        let (ext, mut px_w, mut px_h) =
             detect_image_format_and_size(&bytes).ok_or(ImageProblem::Unsupported)?;
         if px_w == 0 || px_h == 0 {
             return Err(ImageProblem::Unsupported);
+        }
+        // Word draws JPEG pixels as stored and ignores EXIF orientation, so rotated camera
+        // photos are re-encoded upright (matching the editor preview) before embedding.
+        if ext == "jpg"
+            && let Some((upright, w, h)) = upright_jpeg(&bytes)
+        {
+            bytes = upright;
+            px_w = w;
+            px_h = h;
         }
 
         // Convert pixels (assuming 96 DPI: 9525 EMU/px) and cap width to 6.0 inches (5,486,400 EMU).
@@ -1244,6 +1253,32 @@ fn detect_image_format_and_size(bytes: &[u8]) -> Option<(&'static str, u32, u32)
         }
     }
     None
+}
+
+/// Re-encode a JPEG whose EXIF orientation is not "upright" so its pixels are stored upright.
+///
+/// Returns the new bytes and pixel size, or `None` when the image is already upright or cannot
+/// be decoded or re-encoded (the original bytes are then embedded unchanged).
+fn upright_jpeg(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    use image::codecs::jpeg::JpegEncoder;
+    use image::metadata::Orientation;
+    use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+
+    let mut decoder = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg)
+        .into_decoder()
+        .ok()?;
+    let orientation = decoder.orientation().ok()?;
+    if orientation == Orientation::NoTransforms {
+        return None;
+    }
+    let mut decoded = DynamicImage::from_decoder(decoder).ok()?;
+    decoded.apply_orientation(orientation);
+    let rgb = decoded.to_rgb8();
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, 92)
+        .encode_image(&rgb)
+        .ok()?;
+    Some((out, rgb.width(), rgb.height()))
 }
 
 // ---------------------------------------------------------------------------
@@ -2279,6 +2314,67 @@ Footnote reference[^1].
         let doc = read_zip_part(&bytes, "word/document.xml");
         assert_eq!(doc.matches("<w:drawing>").count(), 3);
         assert!(doc.contains(r#"descr="Cover art""#));
+    }
+
+    /// A 4x2 JPEG carrying an EXIF Orientation tag (big-endian TIFF, one IFD entry).
+    fn jpeg_with_orientation(orientation: u16) -> Vec<u8> {
+        use image::codecs::jpeg::JpegEncoder;
+        let pixels = image::RgbImage::from_pixel(4, 2, image::Rgb([200, 30, 30]));
+        let mut plain = Vec::new();
+        JpegEncoder::new_with_quality(&mut plain, 90)
+            .encode_image(&pixels)
+            .unwrap();
+        let mut exif = b"Exif\0\0MM\0\x2a\0\0\0\x08".to_vec();
+        exif.extend_from_slice(&1u16.to_be_bytes()); // one IFD entry
+        exif.extend_from_slice(&0x0112u16.to_be_bytes()); // Orientation
+        exif.extend_from_slice(&3u16.to_be_bytes()); // SHORT
+        exif.extend_from_slice(&1u32.to_be_bytes()); // count
+        exif.extend_from_slice(&orientation.to_be_bytes());
+        exif.extend_from_slice(&[0, 0]); // value padding
+        exif.extend_from_slice(&0u32.to_be_bytes()); // no next IFD
+        let mut out = plain[..2].to_vec(); // SOI
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&((exif.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(&exif);
+        out.extend_from_slice(&plain[2..]);
+        out
+    }
+
+    #[test]
+    fn rotated_jpegs_are_embedded_upright() {
+        let dir = TempDirGuard::new("exif");
+        fs::write(dir.path().join("rotated.jpg"), jpeg_with_orientation(6)).unwrap();
+        fs::write(dir.path().join("upright.jpg"), jpeg_with_orientation(1)).unwrap();
+        let opts = DocxExportOptions {
+            title: None,
+            base_dir: Some(dir.path().to_path_buf()),
+            vault_root: None,
+        };
+
+        // Orientation 6 (90 degrees clockwise): stored 4x2, displayed 2x4.
+        let bytes = markdown_to_docx_bytes("![R](rotated.jpg)", &opts).unwrap();
+        let doc = read_zip_part(&bytes, "word/document.xml");
+        assert!(
+            doc.contains(r#"<wp:extent cx="19050" cy="38100"/>"#),
+            "{doc}"
+        );
+        let mut archive = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        let mut media = Vec::new();
+        archive
+            .by_name("word/media/image1.jpg")
+            .unwrap()
+            .read_to_end(&mut media)
+            .unwrap();
+        let embedded = image::load_from_memory(&media).unwrap();
+        assert_eq!((embedded.width(), embedded.height()), (2, 4));
+
+        // Already-upright photos are embedded byte for byte.
+        let bytes = markdown_to_docx_bytes("![U](upright.jpg)", &opts).unwrap();
+        let doc = read_zip_part(&bytes, "word/document.xml");
+        assert!(
+            doc.contains(r#"<wp:extent cx="38100" cy="19050"/>"#),
+            "{doc}"
+        );
     }
 
     #[test]
