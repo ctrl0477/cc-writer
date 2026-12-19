@@ -1,0 +1,102 @@
+# Builds the Apple Silicon `CC Writer.app` on a macOS runner.
+#
+# - Pull requests and manual runs: test, build and bundle, and keep the zip as a workflow artifact.
+# - Version tags (`v*`): the same, then publish `CC-Writer-<version>-arm64.zip` to the GitHub
+#   release for that tag, with the matching CHANGELOG section as release notes.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  macos-app:
+    name: Build macOS app (arm64)
+    runs-on: macos-15
+    permissions:
+      contents: write
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Read version
+        id: version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "cc-writer") | .version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "zip=CC-Writer-$version-arm64.zip" >> "$GITHUB_OUTPUT"
+
+      - name: Check tag matches Cargo version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          if [ "$GITHUB_REF_NAME" != "v${{ steps.version.outputs.version }}" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo version ${{ steps.version.outputs.version }}"
+            exit 1
+          fi
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build and bundle app
+        run: cargo run -p ccw-bundle
+
+      - name: Zip app
+        run: |
+          cd dist
+          ditto -c -k --keepParent "CC Writer.app" "../${{ steps.version.outputs.zip }}"
+          cd ..
+          shasum -a 256 "${{ steps.version.outputs.zip }}" | tee "${{ steps.version.outputs.zip }}.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.zip }}
+          path: |
+            ${{ steps.version.outputs.zip }}
+            ${{ steps.version.outputs.zip }}.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ZIP: ${{ steps.version.outputs.zip }}
+        run: |
+          # Release notes: the CHANGELOG section for this version, without its heading.
+          awk -v heading="## [$VERSION]" '
+            index($0, heading) == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md | sed '/./,$!d' > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no section for [$VERSION]"
+            exit 1
+          fi
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$ZIP" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$ZIP" \
+              --title "CC Writer $GITHUB_REF_NAME" \
+              --notes-file notes.md \
+              --verify-tag
+          fi

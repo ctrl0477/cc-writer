@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-19
+
+### Fixed
+- Opening a note no longer crashes when an image path has non-ASCII characters near its start (for example `![](ab写真.png)`).
+- Cmd+Click on an image card only opens files with an image extension; any other referenced file is revealed in Finder instead of being launched.
+- `.docx` export embeds photos with an EXIF rotation (such as portrait iPhone shots) upright and at the right size, matching the editor preview.
+- Inline image previews decode in the background, so opening or scrolling to a large photo no longer freezes the editor. Cards show a Loading state until the picture is ready.
+- Image preview memory stays bounded in notes with many images: off-screen previews are released once the cache is full, and pictures still on screen are never dropped from the GPU.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added
@@ -48,7 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unified Settings (`Cmd+,` / `:settings`) with built-in `One Dark`, `One Light`, and `Bamboo` themes and custom TOML theme support.
 - Native macOS `.app` bundler (`ccw-bundle`) with Markdown file type associations and ad-hoc signing.
 
-[Unreleased]: https://github.com/ctrl0477/cc-writer/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/ctrl0477/cc-writer/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/ctrl0477/cc-writer/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ctrl0477/cc-writer/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/ctrl0477/cc-writer/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/ctrl0477/cc-writer/compare/v0.1.0...v0.1.1
