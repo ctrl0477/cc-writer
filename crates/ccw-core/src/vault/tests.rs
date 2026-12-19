@@ -338,7 +338,9 @@ fn watcher_closes_async_receiver_cleanly_on_drop() {
     let (watcher, rx) = VaultWatcher::start(dir.path()).unwrap();
     drop(watcher);
 
-    // Poll once with a no-op waker: dropped sender resolves immediately to `None`.
+    // Poll with a no-op waker: once the sender is dropped, every poll resolves
+    // immediately. Events FSEvents delivered before the drop (such as the temp
+    // dir's own creation) are still queued and come out first, then `None`.
     fn noop_clone(_: *const ()) -> RawWaker {
         RawWaker::new(std::ptr::null(), &VTABLE)
     }
@@ -347,8 +349,18 @@ fn watcher_closes_async_receiver_cleanly_on_drop() {
     #[allow(unsafe_code)]
     let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
     let mut cx = Context::from_waker(&waker);
-    let mut fut = std::pin::pin!(rx.recv());
-    assert_eq!(fut.as_mut().poll(&mut cx), Poll::Ready(None));
+    let mut drained = 0;
+    loop {
+        let mut fut = std::pin::pin!(rx.recv());
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(None) => break,
+            Poll::Ready(Some(_)) => {
+                drained += 1;
+                assert!(drained < 1000, "receiver never reported closed after drop");
+            }
+            Poll::Pending => panic!("receiver is pending after its watcher was dropped"),
+        }
+    }
 }
 
 #[test]
