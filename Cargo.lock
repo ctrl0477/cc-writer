@@ -1300,6 +1300,7 @@ dependencies = [
  "chrono",
  "dirs 6.0.0",
  "harper-core",
+ "image",
  "notify",
  "nucleo-matcher",
  "pulldown-cmark",

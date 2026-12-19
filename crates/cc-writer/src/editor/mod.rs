@@ -52,11 +52,11 @@ use ccw_core::theme::Theme;
 use ccw_core::vault::{
     ArchiveIndex, DocumentComments, PaneController, PaneEffect, PaneEvent, PaneSide, RightTab,
     Vault, VaultTree, clone_snapshot_to_new_file, default_line_anchor_range, delete_snapshot,
-    delete_snippet, find_vault_containing_path, is_markdown_file_name, load_archive_index,
-    load_comments_sidecar, load_proof_ignores, read_snapshot_content, read_snippet_content,
-    rename_snapshot_label, rename_snippet_label, resolve_relative_vault_target,
-    restore_snapshot_to_buffer, save_comments_sidecar, save_file_snapshot, save_proof_ignores,
-    save_selection_snippet, strip_md_extension,
+    delete_snippet, find_vault_containing_path, is_image_file_name, is_markdown_file_name,
+    load_archive_index, load_comments_sidecar, load_proof_ignores, read_snapshot_content,
+    read_snippet_content, rename_snapshot_label, rename_snippet_label,
+    resolve_relative_vault_target, restore_snapshot_to_buffer, save_comments_sidecar,
+    save_file_snapshot, save_proof_ignores, save_selection_snippet, strip_md_extension,
 };
 use ccw_core::vim::{
     ExCommand, KeyCode, KeyInput, Modifiers, MotionLayout, ScrollCommand, StatusMessage, VimConfig,
@@ -3129,17 +3129,31 @@ impl EditorView {
         }
     }
 
-    /// Open a local file (e.g. an image preview) in the system default app.
+    /// Open a local image file (Cmd+Click on an image card) in the system default app.
+    ///
+    /// The path comes from Markdown text, so only files with an image extension are opened.
+    /// Anything else (scripts, `.command` files, documents) is only revealed in Finder, so a
+    /// note can never make Cmd+Click launch a program.
     fn open_local_file(&mut self, path: &Path, cx: &mut Context<Self>) {
-        match std::process::Command::new("open").arg(path).spawn() {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+        let is_image = is_image_file_name(&name);
+        let mut command = std::process::Command::new("open");
+        if !is_image {
+            command.arg("-R");
+        }
+        match command.arg(path).spawn() {
             Ok(_) => {
-                let name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("file")
-                    .to_string();
+                let message = if is_image {
+                    format!("Opened {name}")
+                } else {
+                    format!("{name} is not an image; revealed it in Finder")
+                };
                 self.show_transient_notice(
-                    TransientNotice::Status(StatusMessage::info(format!("Opened {name}"))),
+                    TransientNotice::Status(StatusMessage::info(message)),
                     cx,
                 );
             }

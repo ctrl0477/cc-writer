@@ -7,7 +7,9 @@
 //! `TextBuffer::line_edits_since`, and per-line style/focus fingerprints ensure
 //! only lines whose style or focus state actually changed are re-shaped.
 
-use crate::editor::images::{ImagePreviewStore, ImageRoots, ImageStatus};
+use crate::editor::images::{
+    DecodedImage, ImageDecodeRequest, ImagePreviewStore, ImageRoots, ImageStatus,
+};
 use crate::ui::{ResolvedFontFamily, SPACE_1, SPACE_2, SPACE_3, SPACE_4, theme_color};
 use ccw_core::buffer::TextBuffer;
 use ccw_core::markdown::{
@@ -129,6 +131,25 @@ pub const IMAGE_PREVIEW_MAX_HEIGHT_PX: f32 = 480.0;
 pub const IMAGE_CAPTION_ROW_PX: f32 = 28.0;
 /// Card height for text-only states (missing, remote, unreadable images).
 pub const IMAGE_TEXT_CARD_PX: f32 = 44.0;
+
+/// Displayed size of a `nat_w` x `nat_h` picture inside a card `avail_w` px wide: scaled down
+/// (never up) to fit the column width and [`IMAGE_PREVIEW_MAX_HEIGHT_PX`].
+fn fit_image_preview(nat_w: u32, nat_h: u32, avail_w: f32) -> (f32, f32) {
+    let nat_w = nat_w.max(1) as f32;
+    let nat_h = nat_h.max(1) as f32;
+    let scale = (avail_w / nat_w)
+        .min(IMAGE_PREVIEW_MAX_HEIGHT_PX / nat_h)
+        .min(1.0);
+    (
+        (nat_w * scale).round().max(1.0),
+        (nat_h * scale).round().max(1.0),
+    )
+}
+
+/// Card frame height around a picture `picture_h` px tall, with its caption row.
+fn image_card_height(picture_h: f32) -> f32 {
+    SPACE_2 + picture_h + SPACE_1 + IMAGE_CAPTION_ROW_PX + SPACE_1
+}
 
 /// Semantic color for the image card badge.
 #[derive(Clone, Copy)]
@@ -342,6 +363,42 @@ impl ParagraphLayoutCache {
     /// Drain decoded images that were evicted or replaced, so the canvas can release their GPU tiles.
     pub fn take_retired_images(&mut self) -> Vec<Arc<RenderImage>> {
         self.images.take_retired()
+    }
+
+    /// Drain image files queued for decoding by shaping; decode them off the render path.
+    pub fn take_image_decode_requests(&mut self) -> Vec<ImageDecodeRequest> {
+        self.images.take_decode_requests()
+    }
+
+    /// Accept a background decode result. Returns `true` when image cards were marked for
+    /// reshaping and the editor should repaint.
+    pub fn finish_image_decode(
+        &mut self,
+        request: ImageDecodeRequest,
+        decoded: Option<DecodedImage>,
+    ) -> bool {
+        self.images.finish_decode(request, decoded) && self.invalidate_image_previews()
+    }
+
+    /// Keep decoded previews within the cache limit. When more pictures are cached than allowed,
+    /// image cards outside `keep_lines` (and other than `keep_line`) drop their preview (their
+    /// height is kept, so nothing moves, and they reshape when scrolled back into view) and the
+    /// least recently used pictures that no card holds any more are evicted.
+    pub fn trim_image_previews(&mut self, keep_lines: Range<usize>, keep_line: usize) {
+        if !self.images.over_capacity() {
+            return;
+        }
+        for (idx, entry) in self.entries.iter_mut().enumerate() {
+            if keep_lines.contains(&idx) || idx == keep_line {
+                continue;
+            }
+            if let RenderedVisual::ImageCard(card) = &mut entry.rendered_visual
+                && card.preview.take().is_some()
+            {
+                entry.shaped_initialized = false;
+            }
+        }
+        self.images.evict_unreferenced();
     }
 
     pub fn line_height_px(&self) -> f32 {
@@ -738,20 +795,18 @@ impl ParagraphLayoutCache {
                         alt
                     };
                     let status = self.images.status(&url);
+                    let avail_w = (self.metrics.wrap_width_px - SPACE_3 * 2.0).max(60.0);
+                    // Height reserved for a picture that is still being decoded, when known.
+                    let mut reserved_h: Option<f32> = None;
                     let (badge_text, badge_color_token, subtitle_text, local_path, preview) =
                         match status {
                             ImageStatus::Ready { decoded, path } => {
-                                let avail_w =
-                                    (self.metrics.wrap_width_px - SPACE_3 * 2.0).max(60.0);
-                                let nat_w = decoded.width.max(1) as f32;
-                                let nat_h = decoded.height.max(1) as f32;
-                                let scale = (avail_w / nat_w)
-                                    .min(IMAGE_PREVIEW_MAX_HEIGHT_PX / nat_h)
-                                    .min(1.0);
+                                let (width, height) =
+                                    fit_image_preview(decoded.width, decoded.height, avail_w);
                                 let preview = ImagePreviewLayout {
                                     image: decoded.image,
-                                    width: (nat_w * scale).round().max(1.0),
-                                    height: (nat_h * scale).round().max(1.0),
+                                    width,
+                                    height,
                                 };
                                 (
                                     "IMG",
@@ -759,6 +814,16 @@ impl ParagraphLayoutCache {
                                     url.clone(),
                                     Some(path),
                                     Some(preview),
+                                )
+                            }
+                            ImageStatus::Loading { path, size } => {
+                                reserved_h = size.map(|(w, h)| fit_image_preview(w, h, avail_w).1);
+                                (
+                                    "IMG",
+                                    ImageBadgeTone::Accent,
+                                    format!("Loading: {url}"),
+                                    Some(path),
+                                    None,
                                 )
                             }
                             ImageStatus::Remote => {
@@ -779,9 +844,10 @@ impl ParagraphLayoutCache {
                                 None,
                             ),
                         };
-                    let card_h = match &preview {
-                        Some(p) => SPACE_2 + p.height + SPACE_1 + IMAGE_CAPTION_ROW_PX + SPACE_1,
-                        None => IMAGE_TEXT_CARD_PX,
+                    let card_h = match (&preview, reserved_h) {
+                        (Some(p), _) => image_card_height(p.height),
+                        (None, Some(h)) => image_card_height(h),
+                        (None, None) => IMAGE_TEXT_CARD_PX,
                     };
                     let badge_color = match badge_color_token {
                         ImageBadgeTone::Accent if dimmed => {

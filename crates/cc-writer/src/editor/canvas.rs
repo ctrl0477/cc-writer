@@ -8,7 +8,7 @@
 //! and zero persistent scrollbars or chrome.
 
 use crate::editor::EditorView;
-use crate::editor::images::ImageRoots;
+use crate::editor::images::{ImageRoots, decode_file};
 use crate::editor::layout::{
     IMAGE_CAPTION_ROW_PX, LayoutContext, LayoutMetrics, LineFocus, RenderedVisual,
     callout_accent_token,
@@ -185,7 +185,7 @@ impl Element for EditorCanvasElement {
         let focus_handle = self.editor.read(cx).focus_handle.clone();
         let focused = focus_handle.is_focused(window);
 
-        self.editor.update(cx, |view, _cx| {
+        self.editor.update(cx, |view, cx| {
             view.last_bounds = bounds;
             view.last_prose_origin_x = prose_origin_x;
             view.last_top_padding = top_padding;
@@ -333,8 +333,29 @@ impl Element for EditorCanvasElement {
                 view.layout_cache
                     .ensure_shaped(line_idx, layout_ctx, window);
             }
+            // Keep decoded previews bounded: off-screen cards (other than the cursor line) let go
+            // of their pictures, then unreferenced ones are evicted and their GPU tiles dropped.
+            let cursor_line = view.buffer.byte_to_line(cursor_offset);
+            view.layout_cache
+                .trim_image_previews(visible_lines.clone(), cursor_line);
             for retired in view.layout_cache.take_retired_images() {
                 let _ = window.drop_image(retired);
+            }
+            // Decode newly referenced pictures off the render path; repaint as each one lands.
+            for request in view.layout_cache.take_image_decode_requests() {
+                cx.spawn(async move |this, cx| {
+                    let path = request.path.clone();
+                    let decoded = cx
+                        .background_executor()
+                        .spawn(async move { decode_file(&path) })
+                        .await;
+                    let _ = this.update(cx, |view, cx| {
+                        if view.layout_cache.finish_image_decode(request, decoded) {
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
             }
 
             let doc_screen_top_y = f32::from(bounds.origin.y) + top_padding - view.scroll_y;
