@@ -708,6 +708,76 @@ impl Theme {
         }
     }
 
+    /// Built-in Gruvbox theme based on `gruvbox` dark mode with medium contrast
+    /// (`bg0` `#282828`, `fg` `#ebdbb2`) and its bright accent palette.
+    pub fn gruvbox() -> Self {
+        Self {
+            name: "Gruvbox".to_string(),
+            surfaces: SurfaceTokens {
+                canvas: RgbaColor::rgb(0x28, 0x28, 0x28),
+                pane: RgbaColor::rgb(0x1d, 0x20, 0x21),
+                modal: RgbaColor::rgb(0x1d, 0x20, 0x21),
+                overlay: RgbaColor::rgb(0x32, 0x30, 0x2f),
+                hover: RgbaColor::rgb(0x3c, 0x38, 0x36),
+                active: RgbaColor::rgb(0x50, 0x49, 0x45),
+                selection: RgbaColor::rgba(0x50, 0x49, 0x45, 0xcc),
+                code_block: RgbaColor::rgb(0x1d, 0x20, 0x21),
+                inline_code: RgbaColor::rgb(0x3c, 0x38, 0x36),
+            },
+            borders: BorderTokens {
+                subtle: RgbaColor::rgb(0x3c, 0x38, 0x36),
+                default: RgbaColor::rgb(0x50, 0x49, 0x45),
+                focused: RgbaColor::rgb(0x83, 0xa5, 0x98),
+            },
+            text: TextTokens {
+                primary: RgbaColor::rgb(0xeb, 0xdb, 0xb2),
+                secondary: RgbaColor::rgb(0xbd, 0xae, 0x93),
+                muted: RgbaColor::rgb(0x92, 0x83, 0x74),
+                dimmed_focus: RgbaColor::rgb(0x66, 0x5c, 0x54),
+                accent: RgbaColor::rgb(0x83, 0xa5, 0x98),
+            },
+            cursor: CursorTokens {
+                normal: RgbaColor::rgb(0xfa, 0xbd, 0x2f),
+                insert: RgbaColor::rgb(0x83, 0xa5, 0x98),
+                visual: RgbaColor::rgb(0xd3, 0x86, 0x9b),
+                replace: RgbaColor::rgb(0xfb, 0x49, 0x34),
+            },
+            markdown: MarkdownTokens {
+                heading: RgbaColor::rgb(0xfe, 0x80, 0x19),
+                heading_marker: RgbaColor::rgb(0x7c, 0x6f, 0x64),
+                syntax_marker: RgbaColor::rgb(0x7c, 0x6f, 0x64),
+                bold: RgbaColor::rgb(0xfa, 0xbd, 0x2f),
+                italic: RgbaColor::rgb(0xd3, 0x86, 0x9b),
+                strikethrough: RgbaColor::rgb(0x92, 0x83, 0x74),
+                code: RgbaColor::rgb(0xb8, 0xbb, 0x26),
+                blockquote_text: RgbaColor::rgb(0xbd, 0xae, 0x93),
+                blockquote_bar: RgbaColor::rgb(0x66, 0x5c, 0x54),
+                link_text: RgbaColor::rgb(0x83, 0xa5, 0x98),
+                link_url: RgbaColor::rgb(0x8e, 0xc0, 0x7c),
+                list_marker: RgbaColor::rgb(0xfb, 0x49, 0x34),
+                horizontal_rule: RgbaColor::rgb(0x50, 0x49, 0x45),
+                table_border: RgbaColor::rgb(0x50, 0x49, 0x45),
+                frontmatter: RgbaColor::rgb(0x92, 0x83, 0x74),
+            },
+            proof: ProofTokens {
+                spelling: RgbaColor::rgb(0xfb, 0x49, 0x34),
+                grammar: RgbaColor::rgb(0xfa, 0xbd, 0x2f),
+                style: RgbaColor::rgb(0x83, 0xa5, 0x98),
+            },
+            comments: CommentTokens {
+                anchor_highlight: RgbaColor::rgba(0xfa, 0xbd, 0x2f, 0x2e),
+                active_anchor: RgbaColor::rgba(0xfa, 0xbd, 0x2f, 0x55),
+                resolved: RgbaColor::rgba(0x92, 0x83, 0x74, 0x33),
+            },
+            status: StatusTokens {
+                accent: RgbaColor::rgb(0x83, 0xa5, 0x98),
+                success: RgbaColor::rgb(0xb8, 0xbb, 0x26),
+                warning: RgbaColor::rgb(0xfa, 0xbd, 0x2f),
+                error: RgbaColor::rgb(0xfb, 0x49, 0x34),
+            },
+        }
+    }
+
     pub fn builtin_by_name(name: &str) -> Option<Self> {
         let trimmed = name.trim();
         if trimmed.eq_ignore_ascii_case("One Dark") {
@@ -716,6 +786,8 @@ impl Theme {
             Some(Self::one_light())
         } else if trimmed.eq_ignore_ascii_case("Bamboo") {
             Some(Self::bamboo())
+        } else if trimmed.eq_ignore_ascii_case("Gruvbox") {
+            Some(Self::gruvbox())
         } else {
             None
         }
@@ -993,8 +1065,8 @@ impl Theme {
     }
 
     /// Load a theme by name from `themes_dir`, returning the built-in theme
-    /// when a built-in name (`"One Dark"`, `"One Light"`, or `"Bamboo"`) is
-    /// requested and no custom override exists on disk.
+    /// when a built-in name (`"One Dark"`, `"One Light"`, `"Bamboo"`, or
+    /// `"Gruvbox"`) is requested and no custom override exists on disk.
     pub fn load_by_name(themes_dir: &Path, name: &str) -> Result<Self, ThemeError> {
         if let Some(found) = Self::find_theme_file(themes_dir, name) {
             return Self::load_from_path(&found);
@@ -1006,12 +1078,13 @@ impl Theme {
     }
 
     /// List available theme names (always includes built-in `"One Dark"`,
-    /// `"One Light"`, and `"Bamboo"` plus any valid `.toml` themes inside `themes_dir`).
+    /// `"One Light"`, `"Bamboo"`, and `"Gruvbox"` plus any valid `.toml` themes inside `themes_dir`).
     pub fn list_available(themes_dir: &Path) -> Vec<String> {
         let mut names = vec![
             "One Dark".to_string(),
             "One Light".to_string(),
             "Bamboo".to_string(),
+            "Gruvbox".to_string(),
         ];
         if let Ok(entries) = fs::read_dir(themes_dir) {
             for entry in entries.flatten() {
@@ -1053,6 +1126,23 @@ mod tests {
         assert_ne!(dark.surfaces.canvas, light.surfaces.canvas);
         assert_ne!(dark.text.primary, light.text.primary);
         assert!(Theme::is_builtin_name("One Light"));
+    }
+
+    #[test]
+    fn gruvbox_builtin_round_trips_and_resets_cleanly() {
+        let gruvbox = Theme::gruvbox();
+        let serialized = gruvbox.to_toml_string().expect("serialize gruvbox theme");
+        let parsed = Theme::from_toml_str(&serialized).expect("deserialize gruvbox theme");
+        assert_eq!(gruvbox, parsed);
+        assert!(Theme::is_builtin_name("Gruvbox"));
+        assert_eq!(Theme::builtin_by_name("gruvbox"), Some(gruvbox.clone()));
+        assert_eq!(gruvbox.surfaces.canvas, RgbaColor::rgb(0x28, 0x28, 0x28));
+        assert_eq!(gruvbox.text.primary, RgbaColor::rgb(0xeb, 0xdb, 0xb2));
+
+        let dir = std::env::temp_dir().join(format!("ccw_gruvbox_test_{}", uuid::Uuid::new_v4()));
+        let list = Theme::list_available(&dir);
+        assert!(list.contains(&"Gruvbox".to_string()));
+        assert_eq!(Theme::load_by_name(&dir, "Gruvbox").unwrap(), gruvbox);
     }
 
     #[test]
