@@ -20,7 +20,7 @@ use crate::panes::{EDGE_HOT_ZONE_PX, PANE_HIDE_DEBOUNCE_MS, RESIZE_HANDLE_PX};
 use crate::settings::{SettingsEvent, SettingsModal, SettingsTab};
 use crate::ui::{
     AppConfigGlobal, AppPathsGlobal, AppStateGlobal, AppTheme, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
-    sharp_div, theme_color,
+    UiCorners, theme_color, ui_div,
 };
 use crate::vault_store::{AppVaultStore, VaultStoreEvent};
 use crate::{
@@ -2405,7 +2405,7 @@ impl EditorView {
         }
     }
 
-    /// Open or dismiss the sharp-cornered Quick-Switcher fuzzy modal (`Cmd+P` / `:find`).
+    /// Open or dismiss the Quick-Switcher fuzzy modal (`Cmd+P` / `:find`).
     pub fn toggle_quick_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.quick_switcher.is_some() {
             self.close_quick_switcher(window, cx);
@@ -5066,7 +5066,7 @@ impl Render for EditorView {
         let mut root = div()
             .relative()
             .size_full()
-            .rounded_none()
+            .ui_rounded()
             .bg(theme_color(theme.surfaces.canvas))
             .text_color(theme_color(theme.text.primary))
             .key_context("Editor")
@@ -5126,7 +5126,7 @@ impl Render for EditorView {
                     .left(px(if left_visible { left_width } else { 0.0 }))
                     .right(px(if right_visible { right_width } else { 0.0 }))
                     .h(px(SPACE_4))
-                    .rounded_none()
+                    .ui_rounded()
                     .on_mouse_down(MouseButton::Left, |_, window, cx| {
                         window.start_window_move();
                         cx.stop_propagation();
@@ -5143,7 +5143,7 @@ impl Render for EditorView {
                     .bottom_0()
                     .left_0()
                     .w(px(EDGE_HOT_ZONE_PX))
-                    .rounded_none()
+                    .ui_rounded()
                     .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                         if *hovered {
                             this.apply_pane_event(
@@ -5167,7 +5167,7 @@ impl Render for EditorView {
                     .bottom_0()
                     .right_0()
                     .w(px(EDGE_HOT_ZONE_PX))
-                    .rounded_none()
+                    .ui_rounded()
                     .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                         if *hovered {
                             this.apply_pane_event(
@@ -5181,10 +5181,10 @@ impl Render for EditorView {
             );
         }
 
-        // Left Pane — Library (symmetrical width, inner-edge resize handle, 0px corners).
+        // Left Pane — Library (symmetrical width, inner-edge resize handle, global corner radius).
         if left_visible {
             root = root.child(
-                sharp_div()
+                ui_div()
                     .id("left-side-pane")
                     .absolute()
                     .top_0()
@@ -5225,7 +5225,7 @@ impl Render for EditorView {
                             .bottom_0()
                             .right(px(-RESIZE_HANDLE_PX * 0.5))
                             .w(px(RESIZE_HANDLE_PX))
-                            .rounded_none()
+                            .ui_rounded()
                             .cursor_col_resize()
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -5244,10 +5244,10 @@ impl Render for EditorView {
             );
         }
 
-        // Right Pane — Tools (symmetrical width, inner-edge resize handle, 0px corners).
+        // Right Pane — Tools (symmetrical width, inner-edge resize handle, global corner radius).
         if right_visible {
             root = root.child(
-                sharp_div()
+                ui_div()
                     .id("right-side-pane")
                     .absolute()
                     .top_0()
@@ -5283,7 +5283,7 @@ impl Render for EditorView {
                             .bottom_0()
                             .left(px(-RESIZE_HANDLE_PX * 0.5))
                             .w(px(RESIZE_HANDLE_PX))
-                            .rounded_none()
+                            .ui_rounded()
                             .cursor_col_resize()
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -5305,7 +5305,7 @@ impl Render for EditorView {
         // Non-intrusive external-modification conflict banner (when local edits exist).
         if self.external_conflict.is_some() && active_snapshot.is_none() {
             root = root.child(
-                sharp_div()
+                ui_div()
                     .absolute()
                     .bottom(px(SPACE_4))
                     .left_0()
@@ -5313,7 +5313,7 @@ impl Render for EditorView {
                     .flex()
                     .justify_center()
                     .child(
-                        sharp_div()
+                        ui_div()
                             .px(px(SPACE_3))
                             .py(px(SPACE_2))
                             .bg(theme_color(theme.surfaces.overlay))
@@ -5327,13 +5327,13 @@ impl Render for EditorView {
                             .gap(px(SPACE_3))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .text_color(theme_color(theme.status.warning))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child("File changed externally on disk"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .id("conflict-reload")
                                     .px(px(SPACE_2))
                                     .py(px(SPACE_1))
@@ -5364,7 +5364,7 @@ impl Render for EditorView {
                                     .child("Reload (:e!)"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .id("conflict-keep")
                                     .px(px(SPACE_2))
                                     .py(px(SPACE_1))
@@ -5389,7 +5389,7 @@ impl Render for EditorView {
                                     .child("Keep Local (:w)"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .id("conflict-dismiss")
                                     .px(px(SPACE_1))
                                     .py(px(SPACE_1))

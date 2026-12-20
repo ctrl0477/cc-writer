@@ -1,8 +1,8 @@
-//! Sharp-cornered (0px radius) Quick-Switcher fuzzy file finder (`Cmd+P` / `:find`)
+//! Quick-Switcher fuzzy file finder (`Cmd+P` / `:find`)
 //! powered by `ccw_core::vault::FuzzyFileFinder` (`nucleo-matcher`).
 
 use crate::ui::{
-    AppConfigGlobal, AppTheme, SPACE_1, SPACE_2, SPACE_3, SPACE_4, sharp_div, theme_color,
+    AppConfigGlobal, AppTheme, SPACE_1, SPACE_2, SPACE_3, SPACE_4, theme_color, ui_div,
 };
 use crate::vault_store::{AppVaultStore, VaultStoreEvent};
 use ccw_core::theme::Theme;
@@ -212,41 +212,41 @@ impl Render for QuickSwitcherModal {
 
         // Top search input row.
         let query_display = if self.query.is_empty() {
-            sharp_div()
+            ui_div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .child(
-                    sharp_div()
+                    ui_div()
                         .w(px(2.0))
                         .h(px(16.0))
                         .bg(theme_color(theme.cursor.insert)),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .ml(px(SPACE_1))
                         .text_color(theme_color(theme.text.muted))
                         .child("Jump to note…"),
                 )
         } else {
-            sharp_div()
+            ui_div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_color(theme_color(theme.text.primary))
                         .child(self.query.clone()),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .w(px(2.0))
                         .h(px(16.0))
                         .bg(theme_color(theme.cursor.insert)),
                 )
         };
 
-        let input_row = sharp_div()
+        let input_row = ui_div()
             .w_full()
             .px(px(SPACE_4))
             .py(px(SPACE_3))
@@ -258,7 +258,7 @@ impl Render for QuickSwitcherModal {
             .justify_between()
             .gap(px(SPACE_3))
             .child(
-                sharp_div()
+                ui_div()
                     .flex_1()
                     .flex()
                     .flex_row()
@@ -267,7 +267,7 @@ impl Render for QuickSwitcherModal {
                     .overflow_hidden()
                     .text_size(px(14.0))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_color(theme_color(theme.text.accent))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(">"),
@@ -275,7 +275,7 @@ impl Render for QuickSwitcherModal {
                     .child(query_display),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .text_size(px(11.0))
                     .text_color(theme_color(theme.text.muted))
                     .child(format!("{vault_name} · {matched_count}/{total_notes}")),
@@ -283,7 +283,7 @@ impl Render for QuickSwitcherModal {
 
         // Virtualized scrollable match list (O(viewport) even for 10,000+ note vaults).
         let results_list = if total_notes == 0 {
-            sharp_div()
+            ui_div()
                 .w_full()
                 .px(px(SPACE_4))
                 .py(px(SPACE_4))
@@ -291,7 +291,7 @@ impl Render for QuickSwitcherModal {
                 .text_color(theme_color(theme.text.muted))
                 .child("No Markdown notes found in the active vault. Open the Library (:library) to select or populate a vault.")
         } else if self.matches.is_empty() {
-            sharp_div()
+            ui_div()
                 .w_full()
                 .px(px(SPACE_4))
                 .py(px(SPACE_4))
@@ -302,7 +302,7 @@ impl Render for QuickSwitcherModal {
             let row_height = 32.0f32;
             let list_height = ((self.matches.len() as f32) * row_height).min(320.0);
             let match_count = self.matches.len();
-            sharp_div()
+            ui_div()
                 .w_full()
                 .h(px(list_height))
                 .overflow_hidden()
@@ -325,7 +325,7 @@ impl Render for QuickSwitcherModal {
                                     theme_color(theme.surfaces.modal)
                                 };
                                 rows.push(
-                                    sharp_div()
+                                    ui_div()
                                         .id(("qs-row", idx))
                                         .w_full()
                                         .h(px(row_height))
@@ -374,7 +374,7 @@ impl Render for QuickSwitcherModal {
         };
 
         // Minimal footer key hint strip.
-        let footer = sharp_div()
+        let footer = ui_div()
             .w_full()
             .px(px(SPACE_4))
             .py(px(SPACE_2))
@@ -389,7 +389,7 @@ impl Render for QuickSwitcherModal {
             .child("↑↓ / ⌘J⌘K move · ↵ open · ⇧↵ new window")
             .child("Esc close");
 
-        let modal_box = sharp_div()
+        let modal_box = ui_div()
             .w(px(560.0))
             .bg(theme_color(theme.surfaces.modal))
             .border_1()
@@ -407,7 +407,7 @@ impl Render for QuickSwitcherModal {
             .child(footer);
 
         // Fullscreen transparent click-outside backdrop positioning the modal cleanly in upper-center.
-        sharp_div()
+        ui_div()
             .absolute()
             .inset_0()
             .pt(px(96.0))
@@ -429,7 +429,7 @@ fn render_highlighted_path(rel_path: &str, match_indices: &[u32], theme: &Theme)
     let highlight_set: HashSet<usize> = match_indices.iter().map(|&i| i as usize).collect();
 
     // Group contiguous highlighted vs non-highlighted characters into minimal runs.
-    let mut row = sharp_div()
+    let mut row = ui_div()
         .flex()
         .flex_row()
         .items_center()
@@ -489,7 +489,7 @@ fn push_path_segment(
     } else {
         theme_color(theme.text.primary)
     };
-    let mut seg = sharp_div().text_color(color).child(text.to_string());
+    let mut seg = ui_div().text_color(color).child(text.to_string());
     if highlighted {
         seg = seg.font_weight(FontWeight::SEMIBOLD);
     }

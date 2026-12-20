@@ -197,6 +197,31 @@ pub struct AppearanceConfig {
     pub font_size_px: f32,
     pub line_height: f32,
     pub heading_scale: f32,
+    /// Global corner radius (logical px) for every GUI surface. `0` keeps sharp corners.
+    /// Read through [`AppearanceConfig::effective_corner_radius`], which clamps it.
+    pub corner_radius: f32,
+}
+
+/// Largest supported global corner radius, in logical pixels.
+pub const CORNER_RADIUS_MAX_PX: f32 = 16.0;
+
+impl AppearanceConfig {
+    /// The configured corner radius clamped to `0..=CORNER_RADIUS_MAX_PX`.
+    /// Negative and non-finite values resolve to `0` (sharp corners).
+    pub fn effective_corner_radius(&self) -> f32 {
+        let r = self.corner_radius;
+        if !r.is_finite() || r <= 0.0 {
+            0.0
+        } else {
+            r.min(CORNER_RADIUS_MAX_PX)
+        }
+    }
+
+    /// The radius after one Settings stepper click: snap the effective radius to a whole
+    /// pixel, move by `delta_px`, and clamp to `0..=CORNER_RADIUS_MAX_PX`.
+    pub fn stepped_corner_radius(&self, delta_px: f32) -> f32 {
+        (self.effective_corner_radius().round() + delta_px).clamp(0.0, CORNER_RADIUS_MAX_PX)
+    }
 }
 
 impl Default for AppearanceConfig {
@@ -208,6 +233,7 @@ impl Default for AppearanceConfig {
             font_size_px: 16.0,
             line_height: 1.65,
             heading_scale: 1.15,
+            corner_radius: 0.0,
         }
     }
 }
@@ -423,6 +449,65 @@ mod tests {
         let state_str = toml::to_string_pretty(&state).unwrap();
         let parsed_state: AppState = toml::from_str(&state_str).unwrap();
         assert_eq!(state, parsed_state);
+    }
+
+    #[test]
+    fn corner_radius_defaults_to_zero_and_clamps() {
+        let mut a = AppearanceConfig::default();
+        assert_eq!(a.corner_radius, 0.0);
+        assert_eq!(a.effective_corner_radius(), 0.0);
+
+        for (raw, expected) in [
+            (4.5, 4.5),
+            (16.0, 16.0),
+            (40.0, CORNER_RADIUS_MAX_PX),
+            (-3.0, 0.0),
+            (f32::NAN, 0.0),
+            (f32::INFINITY, 0.0),
+            (f32::NEG_INFINITY, 0.0),
+        ] {
+            a.corner_radius = raw;
+            assert_eq!(a.effective_corner_radius(), expected, "raw = {raw}");
+        }
+    }
+
+    #[test]
+    fn corner_radius_stepper_snaps_steps_and_clamps() {
+        let mut a = AppearanceConfig::default();
+        assert_eq!(a.stepped_corner_radius(1.0), 1.0);
+        assert_eq!(a.stepped_corner_radius(-1.0), 0.0);
+
+        a.corner_radius = CORNER_RADIUS_MAX_PX;
+        assert_eq!(a.stepped_corner_radius(1.0), CORNER_RADIUS_MAX_PX);
+        assert_eq!(a.stepped_corner_radius(-1.0), 15.0);
+
+        a.corner_radius = 4.4;
+        assert_eq!(a.stepped_corner_radius(1.0), 5.0);
+        a.corner_radius = 40.0;
+        assert_eq!(a.stepped_corner_radius(-1.0), 15.0);
+    }
+
+    #[test]
+    fn legacy_config_without_corner_radius_loads_square() {
+        let legacy: AppConfig = toml::from_str("[appearance]\nfont_size_px = 18.0\n").unwrap();
+        assert_eq!(legacy.appearance.font_size_px, 18.0);
+        assert_eq!(legacy.appearance.corner_radius, 0.0);
+        assert_eq!(legacy.appearance.effective_corner_radius(), 0.0);
+    }
+
+    #[test]
+    fn corner_radius_round_trips_under_appearance() {
+        let mut cfg = AppConfig::default();
+        cfg.appearance.corner_radius = 6.0;
+        let toml_str = toml::to_string_pretty(&cfg).unwrap();
+        let section = toml_str
+            .split("[appearance]")
+            .nth(1)
+            .and_then(|rest| rest.split("\n[").next())
+            .unwrap();
+        assert!(section.contains("corner_radius = 6.0"), "{toml_str}");
+        let parsed: AppConfig = toml::from_str(&toml_str).unwrap();
+        assert_eq!(parsed.appearance.corner_radius, 6.0);
     }
 
     #[test]

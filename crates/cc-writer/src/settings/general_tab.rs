@@ -5,7 +5,9 @@
 //! overlay behavior, and reading speed (WPM).
 
 use super::{ActiveTextField, SettingsModal, section_header, setting_row};
-use crate::ui::{AppConfigGlobal, SPACE_1, SPACE_2, SPACE_3, SPACE_5, sharp_div, theme_color};
+use crate::ui::{
+    AppConfigGlobal, SPACE_1, SPACE_2, SPACE_3, SPACE_5, UiCorners, theme_color, ui_div,
+};
 use ccw_core::config::FocusDimmingMode;
 use ccw_core::theme::Theme;
 use gpui::{AnyElement, Context, FontWeight, MouseButton, Styled, div, prelude::*, px};
@@ -20,7 +22,7 @@ impl SettingsModal {
 
         // 1. Auto-save debounce
         let autosave_presets: [u64; 4] = [250, 500, 1000, 2000];
-        let mut autosave_ctrl = sharp_div()
+        let mut autosave_ctrl = ui_div()
             .flex()
             .flex_row()
             .items_center()
@@ -40,7 +42,7 @@ impl SettingsModal {
                 this.set_info(format!("Auto-save debounce: {next} ms"), cx);
             }))
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(76.0))
                     .py(px(SPACE_1))
                     .bg(theme_color(theme.surfaces.canvas))
@@ -70,7 +72,7 @@ impl SettingsModal {
         for preset in autosave_presets {
             let active = cfg.auto_save_debounce_ms == preset;
             autosave_ctrl = autosave_ctrl.child(
-                sharp_div()
+                ui_div()
                     .id(("gen-as-preset", preset as usize))
                     .px(px(SPACE_2))
                     .py(px(SPACE_1))
@@ -136,7 +138,7 @@ impl SettingsModal {
         );
 
         let tw_pct = (cfg.typewriter_offset * 100.0).round() as i32;
-        let tw_offset_ctrl = sharp_div()
+        let tw_offset_ctrl = ui_div()
             .flex()
             .flex_row()
             .items_center()
@@ -155,7 +157,7 @@ impl SettingsModal {
                 );
             }))
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(64.0))
                     .py(px(SPACE_1))
                     .bg(theme_color(theme.surfaces.canvas))
@@ -181,7 +183,7 @@ impl SettingsModal {
                 );
             }))
             .child(
-                sharp_div()
+                ui_div()
                     .id("gen-twoff-reset")
                     .ml(px(SPACE_1))
                     .px(px(SPACE_2))
@@ -232,11 +234,11 @@ impl SettingsModal {
         );
 
         // 3. Focus Dimming segmented selector
-        let mut focus_ctrl = sharp_div().flex().flex_row().items_center();
+        let mut focus_ctrl = ui_div().flex().flex_row().items_center();
         for (i, mode) in FocusDimmingMode::ALL.iter().copied().enumerate() {
             let active = cfg.focus_dimming == mode;
             focus_ctrl = focus_ctrl.child(
-                sharp_div()
+                ui_div()
                     .id(("gen-focus-mode", i))
                     .px(px(SPACE_3))
                     .py(px(SPACE_1))
@@ -278,12 +280,12 @@ impl SettingsModal {
         }
 
         // 4. Visual vs Logical j/k
-        let motion_ctrl = sharp_div()
+        let motion_ctrl = ui_div()
             .flex()
             .flex_row()
             .items_center()
             .child(
-                sharp_div()
+                ui_div()
                     .id("gen-motion-visual")
                     .px(px(SPACE_3))
                     .py(px(SPACE_1))
@@ -326,7 +328,7 @@ impl SettingsModal {
                     .child("Visual (Wrapped)"),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .id("gen-motion-logical")
                     .px(px(SPACE_3))
                     .py(px(SPACE_1))
@@ -382,13 +384,13 @@ impl SettingsModal {
                 None => "Disabled".to_string(),
             }
         };
-        let mut checklist_key_ctrl = sharp_div()
+        let mut checklist_key_ctrl = ui_div()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(SPACE_1))
             .child(
-                sharp_div()
+                ui_div()
                     .id("gen-checklist-key-btn")
                     .min_w(px(88.0))
                     .px(px(SPACE_3))
@@ -430,9 +432,9 @@ impl SettingsModal {
                             } else {
                                 this.active_field = Some(ActiveTextField::ChecklistToggleKey);
                                 this.set_info(
-                                    "Press any Normal-mode key (Backspace to disable, Esc to cancel)",
-                                    cx,
-                                );
+                                "Press any Normal-mode key (Backspace to disable, Esc to cancel)",
+                                cx,
+                            );
                             }
                             cx.notify();
                             cx.stop_propagation();
@@ -442,7 +444,7 @@ impl SettingsModal {
             );
         if checklist_key_char != Some('m') {
             checklist_key_ctrl = checklist_key_ctrl.child(
-                sharp_div()
+                ui_div()
                     .id("gen-checklist-key-reset")
                     .px(px(SPACE_2))
                     .py(px(SPACE_1))
@@ -471,7 +473,7 @@ impl SettingsModal {
         }
         if checklist_key_char.is_some() {
             checklist_key_ctrl = checklist_key_ctrl.child(
-                sharp_div()
+                ui_div()
                     .id("gen-checklist-key-disable")
                     .px(px(SPACE_2))
                     .py(px(SPACE_1))
@@ -502,7 +504,7 @@ impl SettingsModal {
 
         // 5. Line measure (prose width px)
         let measure_presets: [u32; 4] = [600, 720, 840, 960];
-        let mut measure_ctrl = sharp_div()
+        let mut measure_ctrl = ui_div()
             .flex()
             .flex_row()
             .items_center()
@@ -515,7 +517,7 @@ impl SettingsModal {
                 this.set_info(format!("Line width: {} px", next as u32), cx);
             }))
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(72.0))
                     .py(px(SPACE_1))
                     .bg(theme_color(theme.surfaces.canvas))
@@ -538,7 +540,7 @@ impl SettingsModal {
         for preset in measure_presets {
             let active = (cfg.line_width_px - preset as f32).abs() < 1.0;
             measure_ctrl = measure_ctrl.child(
-                sharp_div()
+                ui_div()
                     .id(("gen-lw-preset", preset as usize))
                     .px(px(SPACE_2))
                     .py(px(SPACE_1))
@@ -641,7 +643,7 @@ impl SettingsModal {
         };
         let overlay_presets: [(u64, &str); 4] =
             [(0, "Sticky"), (1000, "1s"), (1500, "1.5s"), (3000, "3s")];
-        let mut overlay_delay_ctrl = sharp_div()
+        let mut overlay_delay_ctrl = ui_div()
             .flex()
             .flex_row()
             .items_center()
@@ -664,7 +666,7 @@ impl SettingsModal {
                 );
             }))
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(76.0))
                     .py(px(SPACE_1))
                     .bg(theme_color(theme.surfaces.canvas))
@@ -690,7 +692,7 @@ impl SettingsModal {
         for (ms, label) in overlay_presets {
             let active = cfg.mode_overlay_hide_ms == ms;
             overlay_delay_ctrl = overlay_delay_ctrl.child(
-                sharp_div()
+                ui_div()
                     .id(("gen-ov-preset", ms as usize))
                     .px(px(SPACE_2))
                     .py(px(SPACE_1))
@@ -730,7 +732,7 @@ impl SettingsModal {
         }
 
         // 7. Reading speed (WPM)
-        let wpm_ctrl = sharp_div()
+        let wpm_ctrl = ui_div()
             .flex()
             .flex_row()
             .items_center()
@@ -743,7 +745,7 @@ impl SettingsModal {
                 this.set_info(format!("Reading speed: {next} WPM"), cx);
             }))
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(84.0))
                     .py(px(SPACE_1))
                     .bg(theme_color(theme.surfaces.canvas))
@@ -765,7 +767,7 @@ impl SettingsModal {
 
         div()
             .id("settings-general-scroll")
-            .rounded_none()
+            .ui_rounded()
             .flex_1()
             .min_h_0()
             .w_full()
@@ -776,7 +778,7 @@ impl SettingsModal {
             .flex_col()
             .gap(px(SPACE_5))
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_col()
                     .child(section_header(
@@ -816,7 +818,7 @@ impl SettingsModal {
                     )),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_col()
                     .child(section_header(
@@ -856,7 +858,7 @@ impl SettingsModal {
                     )),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_col()
                     .child(section_header(
@@ -888,7 +890,7 @@ impl SettingsModal {
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> gpui::Stateful<gpui::Div> {
-        sharp_div()
+        ui_div()
             .id(id)
             .w(px(28.0))
             .py(px(SPACE_1))
@@ -924,7 +926,7 @@ impl SettingsModal {
         cx: &mut Context<Self>,
         on_toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> gpui::Stateful<gpui::Div> {
-        sharp_div()
+        ui_div()
             .id(id)
             .px(px(SPACE_3))
             .py(px(SPACE_1))

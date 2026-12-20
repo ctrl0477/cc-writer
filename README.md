@@ -24,7 +24,7 @@ Every note is stored as a plain `.md` file — comments, archives, and vault dic
 | **Archives** | Whole-file `.md` snapshots and reusable selection snippets | Run `:snapshot [label]` for a file snapshot or `:'<,'>snapshot` for a snippet; browse in `:archive` |
 | **Stats** | Live word, character, sentence, and paragraph counts, reading time, readability, and word frequency | Open `:stats` (YAML frontmatter is automatically excluded) |
 | **Quick Switcher** | Fuzzy-jump to any note in the active vault | Press `Cmd+P` or run `:find` (`Enter` opens here; `Cmd+Enter` opens in a new window) |
-| **Settings** | Unified configuration for editor, themes (`One Dark`, `One Light`, `Bamboo`, `Gruvbox`, custom TOML), proofing, and vaults | Press `Cmd+,` or run `:settings` |
+| **Settings** | Unified configuration for editor, themes (`One Dark`, `One Light`, `Bamboo`, `Gruvbox`, custom TOML), a global UI corner radius (`corner_radius` under `[appearance]` in `config.toml`; default `0`, square), proofing, and vaults | Press `Cmd+,` or run `:settings` |
 
 ## Installation
 

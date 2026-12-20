@@ -9,7 +9,7 @@
 use crate::panes::tools::{
     ArchiveFilter, ArchivePreview, ArchivePrompt, ToolsEvent, ToolsPane, truncate_inline,
 };
-use crate::ui::{SPACE_1, SPACE_2, SPACE_3, SPACE_4, sharp_div, theme_color};
+use crate::ui::{SPACE_1, SPACE_2, SPACE_3, SPACE_4, theme_color, ui_div};
 use ccw_core::theme::Theme;
 use ccw_core::vault::{
     FileSnapshotEntry, SnippetArchiveEntry, format_archive_timestamp, suggested_clone_name,
@@ -452,7 +452,7 @@ impl ToolsPane {
 
     pub(super) fn render_archive_tab(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         if !self.doc_has_vault {
-            return sharp_div()
+            return ui_div()
                 .flex_1()
                 .w_full()
                 .p(px(SPACE_4))
@@ -460,14 +460,14 @@ impl ToolsPane {
                 .flex_col()
                 .gap(px(SPACE_2))
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme_color(theme.text.primary))
                         .child("Archives require a vault note"),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(11.0))
                         .text_color(theme_color(theme.text.muted))
                         .child(
@@ -481,7 +481,7 @@ impl ToolsPane {
         let snip_n = self.archive_index.snippets.len();
 
         // Top action bar: + Snapshot (s) and + Selection (x).
-        let controls = sharp_div()
+        let controls = ui_div()
             .w_full()
             .flex_shrink_0()
             .px(px(SPACE_3))
@@ -494,7 +494,7 @@ impl ToolsPane {
             .justify_between()
             .gap(px(SPACE_2))
             .child(
-                sharp_div()
+                ui_div()
                     .id("archive-new-snapshot")
                     .flex_1()
                     .min_w_0()
@@ -525,10 +525,10 @@ impl ToolsPane {
                             cx.stop_propagation();
                         }),
                     )
-                    .child(sharp_div().min_w_0().truncate().child("+ Snapshot (s)")),
+                    .child(ui_div().min_w_0().truncate().child("+ Snapshot (s)")),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .id("archive-new-snippet")
                     .flex_1()
                     .min_w_0()
@@ -558,7 +558,7 @@ impl ToolsPane {
                             cx.stop_propagation();
                         }),
                     )
-                    .child(sharp_div().min_w_0().truncate().child("+ Selection (x)")),
+                    .child(ui_div().min_w_0().truncate().child("+ Selection (x)")),
             );
 
         // Sub-filter bar (`All | Files | Snippets`).
@@ -567,7 +567,7 @@ impl ToolsPane {
             (ArchiveFilter::Snapshots, format!("Files {snap_n}")),
             (ArchiveFilter::Snippets, format!("Snippets {snip_n}")),
         ];
-        let mut filter_bar = sharp_div()
+        let mut filter_bar = ui_div()
             .w_full()
             .flex_shrink_0()
             .border_b_1()
@@ -577,7 +577,7 @@ impl ToolsPane {
         for (idx, (filt, label)) in filters.into_iter().enumerate() {
             let active = self.archive_filter == filt;
             filter_bar = filter_bar.child(
-                sharp_div()
+                ui_div()
                     .id(("archive-filter", idx))
                     .flex_1()
                     .min_w_0()
@@ -615,7 +615,7 @@ impl ToolsPane {
                             cx.stop_propagation();
                         }),
                     )
-                    .child(sharp_div().min_w_0().truncate().child(label)),
+                    .child(ui_div().min_w_0().truncate().child(label)),
             );
         }
 
@@ -642,7 +642,7 @@ impl ToolsPane {
         };
 
         let list_body: AnyElement = if visible_snaps.is_empty() && visible_snips.is_empty() {
-            sharp_div()
+            ui_div()
                 .flex_1()
                 .w_full()
                 .p(px(SPACE_4))
@@ -650,14 +650,14 @@ impl ToolsPane {
                 .flex_col()
                 .gap(px(SPACE_2))
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme_color(theme.text.secondary))
                         .child("No archives yet"),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(11.0))
                         .text_color(theme_color(theme.text.muted))
                         .child(
@@ -666,7 +666,7 @@ impl ToolsPane {
                 )
                 .into_any_element()
         } else {
-            let mut list = sharp_div()
+            let mut list = ui_div()
                 .id("archive-item-list")
                 .flex_1()
                 .min_h_0()
@@ -699,7 +699,7 @@ impl ToolsPane {
             list.into_any_element()
         };
 
-        let footer = sharp_div()
+        let footer = ui_div()
             .w_full()
             .flex_shrink_0()
             .px(px(SPACE_3))
@@ -710,7 +710,7 @@ impl ToolsPane {
             .text_color(theme_color(theme.text.muted))
             .child("p preview  c clone  R restore  i insert  y copy  r label  d del");
 
-        let mut container = sharp_div()
+        let mut container = ui_div()
             .flex_1()
             .w_full()
             .min_h_0()
@@ -765,7 +765,7 @@ impl ToolsPane {
                     format!("{input}▏")
                 };
                 Some(
-                    sharp_div()
+                    ui_div()
                         .w_full()
                         .px(px(SPACE_3))
                         .py(px(SPACE_2))
@@ -776,14 +776,14 @@ impl ToolsPane {
                         .flex_col()
                         .gap(px(SPACE_2))
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .text_size(px(10.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme_color(theme.text.accent))
                                 .child(title),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .w_full()
                                 .px(px(SPACE_2))
                                 .py(px(SPACE_1 + 2.0))
@@ -799,13 +799,13 @@ impl ToolsPane {
                                 .child(display),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .flex()
                                 .flex_row()
                                 .justify_end()
                                 .gap(px(SPACE_2))
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .id("archive-prompt-cancel")
                                         .px(px(SPACE_2))
                                         .py(px(SPACE_1))
@@ -825,7 +825,7 @@ impl ToolsPane {
                                         .child("Cancel"),
                                 )
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .id("archive-prompt-commit")
                                         .px(px(SPACE_2))
                                         .py(px(SPACE_1))
@@ -857,7 +857,7 @@ impl ToolsPane {
             } => {
                 let checked = *create_safety_snapshot;
                 Some(
-                    sharp_div()
+                    ui_div()
                         .w_full()
                         .px(px(SPACE_3))
                         .py(px(SPACE_2))
@@ -868,20 +868,20 @@ impl ToolsPane {
                         .flex_col()
                         .gap(px(SPACE_2))
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme_color(theme.status.warning))
                                 .child(format!("Restore “{}”?", truncate_inline(title, 34))),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .text_size(px(10.0))
                                 .text_color(theme_color(theme.text.secondary))
                                 .child("Overwrites current editor buffer in one undoable step (u / Cmd+Z reverts)."),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .id("archive-restore-safety-toggle")
                                 .px(px(SPACE_2))
                                 .py(px(SPACE_1))
@@ -917,13 +917,13 @@ impl ToolsPane {
                                 }),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .flex()
                                 .flex_row()
                                 .justify_end()
                                 .gap(px(SPACE_2))
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .id("archive-restore-cancel")
                                         .px(px(SPACE_2))
                                         .py(px(SPACE_1))
@@ -943,7 +943,7 @@ impl ToolsPane {
                                         .child("Cancel (n)"),
                                 )
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .id("archive-restore-confirm")
                                         .px(px(SPACE_2))
                                         .py(px(SPACE_1))
@@ -969,7 +969,7 @@ impl ToolsPane {
                 )
             }
             ArchivePrompt::ConfirmDelete { title, .. } => Some(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .px(px(SPACE_3))
                     .py(px(SPACE_2))
@@ -980,20 +980,20 @@ impl ToolsPane {
                     .flex_col()
                     .gap(px(SPACE_2))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme_color(theme.status.error))
                             .child(format!("Delete “{}”?", truncate_inline(title, 34))),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex()
                             .flex_row()
                             .justify_end()
                             .gap(px(SPACE_2))
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .id("archive-del-cancel")
                                     .px(px(SPACE_2))
                                     .py(px(SPACE_1))
@@ -1013,7 +1013,7 @@ impl ToolsPane {
                                     .child("Cancel (n)"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .id("archive-del-confirm")
                                     .px(px(SPACE_2))
                                     .py(px(SPACE_1))
@@ -1051,7 +1051,7 @@ impl ToolsPane {
         };
 
         Some(
-            sharp_div()
+            ui_div()
                 .w_full()
                 .flex_shrink_0()
                 .max_h(px(ARCHIVE_PREVIEW_MAX_HEIGHT))
@@ -1061,7 +1061,7 @@ impl ToolsPane {
                 .flex()
                 .flex_col()
                 .child(
-                    sharp_div()
+                    ui_div()
                         .w_full()
                         .px(px(SPACE_3))
                         .py(px(SPACE_1 + 2.0))
@@ -1073,7 +1073,7 @@ impl ToolsPane {
                         .justify_between()
                         .gap(px(SPACE_2))
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .flex_1()
                                 .min_w_0()
                                 .overflow_x_hidden()
@@ -1088,7 +1088,7 @@ impl ToolsPane {
                                 )),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .id("archive-preview-close")
                                 .px(px(SPACE_1))
                                 .cursor_pointer()
@@ -1106,7 +1106,7 @@ impl ToolsPane {
                         ),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .id("archive-preview-body")
                         .w_full()
                         .max_h(px(ARCHIVE_PREVIEW_BODY_MAX_HEIGHT))
@@ -1144,7 +1144,7 @@ impl ToolsPane {
             snap.line_count
         );
 
-        let mut inner = sharp_div()
+        let mut inner = ui_div()
             .flex_1()
             .min_w_0()
             .px(px(SPACE_3))
@@ -1154,7 +1154,7 @@ impl ToolsPane {
             .gap(px(SPACE_1))
             .line_height(relative(1.3))
             .child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .min_w_0()
                     .flex()
@@ -1163,7 +1163,7 @@ impl ToolsPane {
                     .justify_between()
                     .gap(px(SPACE_2))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex_1()
                             .min_w_0()
                             .overflow_x_hidden()
@@ -1174,7 +1174,7 @@ impl ToolsPane {
                             .child(truncate_inline(&title, 34)),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex_shrink_0()
                             .whitespace_nowrap()
                             .text_size(px(9.0))
@@ -1183,7 +1183,7 @@ impl ToolsPane {
                     ),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .min_w_0()
                     .overflow_x_hidden()
@@ -1195,7 +1195,7 @@ impl ToolsPane {
 
         if !snap.excerpt.is_empty() {
             inner = inner.child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .min_w_0()
                     .max_h(px(ARCHIVE_EXCERPT_MAX_HEIGHT))
@@ -1218,7 +1218,7 @@ impl ToolsPane {
             let del_title = title.clone();
             let cur_label = snap.label.clone().unwrap_or_default();
 
-            let actions = sharp_div()
+            let actions = ui_div()
                 .w_full()
                 .pt(px(SPACE_1))
                 .flex()
@@ -1332,7 +1332,7 @@ impl ToolsPane {
         }
 
         let click_id = id;
-        sharp_div()
+        ui_div()
             .id(("archive-snap-card", idx))
             .w_full()
             .flex_shrink_0()
@@ -1368,7 +1368,7 @@ impl ToolsPane {
                     cx.stop_propagation();
                 }),
             )
-            .child(sharp_div().w(px(2.0)).bg(theme_color(if is_selected {
+            .child(ui_div().w(px(2.0)).bg(theme_color(if is_selected {
                 theme.borders.focused
             } else {
                 theme.text.accent
@@ -1398,7 +1398,7 @@ impl ToolsPane {
             snip.word_count
         );
 
-        let mut inner = sharp_div()
+        let mut inner = ui_div()
             .flex_1()
             .min_w_0()
             .px(px(SPACE_3))
@@ -1408,7 +1408,7 @@ impl ToolsPane {
             .gap(px(SPACE_1))
             .line_height(relative(1.3))
             .child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .min_w_0()
                     .flex()
@@ -1417,7 +1417,7 @@ impl ToolsPane {
                     .justify_between()
                     .gap(px(SPACE_2))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex_1()
                             .min_w_0()
                             .overflow_x_hidden()
@@ -1428,7 +1428,7 @@ impl ToolsPane {
                             .child(truncate_inline(&title, 34)),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex_shrink_0()
                             .whitespace_nowrap()
                             .text_size(px(9.0))
@@ -1437,7 +1437,7 @@ impl ToolsPane {
                     ),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .min_w_0()
                     .overflow_x_hidden()
@@ -1449,7 +1449,7 @@ impl ToolsPane {
 
         if !snip.excerpt.is_empty() {
             inner = inner.child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .min_w_0()
                     .max_h(px(ARCHIVE_EXCERPT_MAX_HEIGHT))
@@ -1470,7 +1470,7 @@ impl ToolsPane {
             let del_title = title.clone();
             let cur_label = snip.label.clone().unwrap_or_default();
 
-            let actions = sharp_div()
+            let actions = ui_div()
                 .w_full()
                 .pt(px(SPACE_1))
                 .flex()
@@ -1564,7 +1564,7 @@ impl ToolsPane {
         }
 
         let click_id = id;
-        sharp_div()
+        ui_div()
             .id(("archive-snip-card", idx))
             .w_full()
             .flex_shrink_0()
@@ -1600,7 +1600,7 @@ impl ToolsPane {
                     cx.stop_propagation();
                 }),
             )
-            .child(sharp_div().w(px(2.0)).bg(theme_color(if is_selected {
+            .child(ui_div().w(px(2.0)).bg(theme_color(if is_selected {
                 theme.borders.focused
             } else {
                 theme.status.success
@@ -1611,7 +1611,7 @@ impl ToolsPane {
 }
 
 fn section_header(title: String, theme: &Theme) -> AnyElement {
-    sharp_div()
+    ui_div()
         .w_full()
         .flex_shrink_0()
         .px(px(SPACE_3))
@@ -1634,7 +1634,7 @@ fn action_chip(
     theme: &Theme,
     on_down: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    sharp_div()
+    ui_div()
         .id(id)
         .px(px(SPACE_2))
         .py(px(SPACE_1))

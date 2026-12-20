@@ -1,17 +1,22 @@
-//! Zero-radius design system primitives, 4px spacing scale, and global theme/config accessors.
+//! Design system primitives (global corner radius, 4px spacing scale) and global
+//! theme/config accessors.
 //!
 //! All colors in `cc-writer` MUST flow through [`AppTheme`] and [`theme_color`].
-//! All UI surfaces MUST maintain sharp 0px corners (`rounded_none`).
+//! All UI surface corners MUST come from the single user-configured global radius via
+//! [`UiCorners::ui_rounded`] or [`ui_div`]; never hard-code a radius or
+//! square corners. The radius defaults to `0` (sharp corners). Marks painted inside the
+//! text canvas (cursor, selection, highlights, code backgrounds) stay square.
 //! All text inside any bordered container MUST maintain at least [`MIN_BORDER_TEXT_INSET_PX`]
 //! (`2px`) of clearance from every border edge.
 
 use ccw_core::config::{AppConfig, AppPaths, AppState};
 use ccw_core::theme::{RgbaColor, Theme};
 use gpui::{
-    Div, Font, FontFeatures, FontStyle, FontWeight, Global, Hsla, Pixels, Styled, Window, div, px,
-    rgba,
+    App, Div, Font, FontFeatures, FontStyle, FontWeight, Global, Hsla, Pixels, Styled, Window, div,
+    px, rgba,
 };
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Universal minimum clearance (in logical pixels) between text and any enclosing border edge.
@@ -44,10 +49,51 @@ pub fn theme_color(color: RgbaColor) -> Hsla {
     rgba(color.as_u32_rgba()).into()
 }
 
-/// Base container primitive guaranteed to have 0px border radius.
-#[allow(dead_code)]
-pub fn sharp_div() -> Div {
-    div().rounded_none()
+/// Cached effective global corner radius (`f32` bits; `0` bits == `0.0`).
+///
+/// Lives outside GPUI state so builders without a `cx` can read it. It is written only by
+/// [`install_corner_radius_sync`] (seed + `AppConfigGlobal` observer) and read during render,
+/// so it never goes stale relative to the config global.
+static CORNER_RADIUS_BITS: AtomicU32 = AtomicU32::new(0);
+
+/// Set the cached global corner radius (logical px). Callers pass the already-clamped
+/// `AppearanceConfig::effective_corner_radius()`.
+pub fn set_ui_corner_radius(radius_px: f32) {
+    CORNER_RADIUS_BITS.store(radius_px.to_bits(), Ordering::Relaxed);
+}
+
+/// Current global corner radius for every GUI surface.
+pub fn ui_corner_radius() -> Pixels {
+    px(f32::from_bits(CORNER_RADIUS_BITS.load(Ordering::Relaxed)))
+}
+
+/// Seed the cached radius from [`AppConfigGlobal`] and keep it in sync on every change.
+/// Call once, right after `AppConfigGlobal` is installed.
+pub fn install_corner_radius_sync(cx: &mut App) {
+    fn sync(cx: &mut App) {
+        let radius = cx
+            .global::<AppConfigGlobal>()
+            .0
+            .appearance
+            .effective_corner_radius();
+        set_ui_corner_radius(radius);
+    }
+    sync(cx);
+    cx.observe_global::<AppConfigGlobal>(sync).detach();
+}
+
+/// Apply the global corner radius to any styled element.
+pub trait UiCorners: Styled + Sized {
+    fn ui_rounded(self) -> Self {
+        self.rounded(ui_corner_radius())
+    }
+}
+
+impl<T: Styled> UiCorners for T {}
+
+/// Base container primitive with the global corner radius applied.
+pub fn ui_div() -> Div {
+    div().ui_rounded()
 }
 
 /// Resolved installed macOS font families for each weight/style combination so

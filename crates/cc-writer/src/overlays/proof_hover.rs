@@ -1,4 +1,4 @@
-//! Sharp-cornered (0px radius) inline Hover Proofing Popover.
+//! Inline Hover Proofing Popover.
 //!
 //! Inspired by Zed's inline diagnostic hover popover: floats directly above (or below)
 //! an underlined spelling/grammar/style span so the user can accept a suggestion,
@@ -7,7 +7,7 @@
 //! or interrupting writing flow.
 
 use crate::ui::{
-    MIN_BORDER_TEXT_INSET_PX, SPACE_1, SPACE_2, SPACE_3, SPACE_5, sharp_div, theme_color,
+    MIN_BORDER_TEXT_INSET_PX, SPACE_1, SPACE_2, SPACE_3, SPACE_5, theme_color, ui_div,
 };
 use ccw_core::proof::{DiagnosticSeverity, IgnoreKey, ProofDiagnostic, ProofSuggestion};
 use ccw_core::theme::{RgbaColor, Theme};
@@ -183,7 +183,7 @@ pub struct HoverPopoverRenderContext<'a> {
     pub mono_font: &'a str,
 }
 
-/// Render the floating sharp-cornered inline hover proofing popover.
+/// Render the floating inline hover proofing popover.
 pub fn render_proof_hover_popover<FHover, FAction>(
     state: &HoverProofPopoverState,
     render_ctx: HoverPopoverRenderContext<'_>,
@@ -221,7 +221,7 @@ where
         "Click to apply"
     };
 
-    let header = sharp_div()
+    let header = ui_div()
         .w_full()
         .min_w_0()
         .border_b_1()
@@ -229,13 +229,13 @@ where
         .flex()
         .flex_row()
         .child(
-            sharp_div()
+            ui_div()
                 .w(px(SPACE_1))
                 .flex_shrink_0()
                 .bg(theme_color(accent_token)),
         )
         .child(
-            sharp_div()
+            ui_div()
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
@@ -245,7 +245,7 @@ where
                 .flex_col()
                 .gap(px(SPACE_1))
                 .child(
-                    sharp_div()
+                    ui_div()
                         .w_full()
                         .min_w_0()
                         .flex()
@@ -254,7 +254,7 @@ where
                         .justify_between()
                         .gap(px(SPACE_2))
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .flex_1()
                                 .min_w_0()
                                 .flex()
@@ -263,7 +263,7 @@ where
                                 .gap(px(SPACE_2))
                                 .overflow_hidden()
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .flex_shrink_0()
                                         .whitespace_nowrap()
                                         .text_size(px(11.0))
@@ -272,7 +272,7 @@ where
                                         .child(state.diagnostic.kind_label.clone()),
                                 )
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .flex_1()
                                         .min_w_0()
                                         .pr(px(MIN_BORDER_TEXT_INSET_PX))
@@ -283,7 +283,7 @@ where
                                 ),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .flex_shrink_0()
                                 .whitespace_nowrap()
                                 .text_size(px(10.0))
@@ -301,7 +301,7 @@ where
                         ),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .w_full()
                         .min_w_0()
                         .overflow_hidden()
@@ -311,7 +311,7 @@ where
                 ),
         );
 
-    let mut list = sharp_div()
+    let mut list = ui_div()
         .w_full()
         .min_w_0()
         .overflow_hidden()
@@ -336,7 +336,7 @@ where
         };
         let on_action_click = on_action.clone();
 
-        let mut row = sharp_div()
+        let mut row = ui_div()
             .id(("proof-hover-item", idx))
             .w_full()
             .min_w_0()
@@ -359,7 +359,7 @@ where
                 cx.stop_propagation();
             })
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(SPACE_5))
                     .flex_shrink_0()
                     .text_size(px(11.0))
@@ -378,7 +378,7 @@ where
                     .child(hotkey),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .flex_1()
                     .min_w_0()
                     .pr(px(MIN_BORDER_TEXT_INSET_PX))
@@ -406,7 +406,7 @@ where
         list = list.child(row);
     }
 
-    sharp_div()
+    ui_div()
         .id("proof-hover-popover")
         .absolute()
         .left(px(left))

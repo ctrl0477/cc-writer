@@ -5,7 +5,7 @@
 use super::{ctrl_digit_index, shift_digit_index, unshifted_digit_index};
 use crate::ui::{
     AppConfigGlobal, AppStateGlobal, AppTheme, MIN_BORDER_TEXT_INSET_PX, SPACE_1, SPACE_2, SPACE_3,
-    SPACE_4, sharp_div, theme_color,
+    SPACE_4, theme_color, ui_div,
 };
 use crate::vault_store::{AppVaultStore, VaultStoreEvent};
 use ccw_core::vault::{
@@ -110,7 +110,7 @@ struct LibraryDragPreview {
 impl Render for LibraryDragPreview {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<AppTheme>().0.clone();
-        sharp_div()
+        ui_div()
             .px(px(SPACE_2))
             .py(px(SPACE_1))
             .bg(theme_color(theme.surfaces.modal))
@@ -1364,7 +1364,7 @@ impl Render for LibraryPane {
             .unwrap_or_else(|| "No Vault".to_string());
 
         // 1. Top Vault Switcher header.
-        let header = sharp_div()
+        let header = ui_div()
             .id("library-vault-switcher")
             .w_full()
             .px(px(SPACE_3))
@@ -1388,18 +1388,18 @@ impl Render for LibraryPane {
                 }),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_col()
                     .overflow_hidden()
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(10.0))
                             .text_color(theme_color(theme.text.muted))
                             .child("VAULT"),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme_color(theme.text.primary))
@@ -1408,7 +1408,7 @@ impl Render for LibraryPane {
                     ),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .text_size(px(12.0))
                     .text_color(theme_color(theme.text.secondary))
                     .child(if self.vault_dropdown_open {
@@ -1420,7 +1420,7 @@ impl Render for LibraryPane {
 
         // 2. Inline Vault Dropdown (rendered strictly inside the Left Pane bounds).
         let dropdown_el = if self.vault_dropdown_open {
-            let mut list = sharp_div()
+            let mut list = ui_div()
                 .w_full()
                 .bg(theme_color(theme.surfaces.overlay))
                 .border_b_1()
@@ -1441,7 +1441,7 @@ impl Render for LibraryPane {
                     String::new()
                 };
                 list = list.child(
-                    sharp_div()
+                    ui_div()
                         .id(("vault-opt", i))
                         .w_full()
                         .px(px(SPACE_3))
@@ -1495,7 +1495,7 @@ impl Render for LibraryPane {
                             }),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .flex_1()
                                 .min_w_0()
                                 .flex()
@@ -1504,7 +1504,7 @@ impl Render for LibraryPane {
                                 .gap(px(SPACE_2))
                                 .overflow_hidden()
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .w(px(SPACE_3))
                                         .flex_shrink_0()
                                         .text_size(px(9.0))
@@ -1514,7 +1514,7 @@ impl Render for LibraryPane {
                                 .child(entry.name.clone()),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .flex_shrink_0()
                                 .text_size(px(10.0))
                                 .text_color(theme_color(theme.text.muted))
@@ -1526,13 +1526,13 @@ impl Render for LibraryPane {
             let add_selected = self.vault_dropdown_index == vaults.len();
             list = list
                 .child(
-                    sharp_div()
+                    ui_div()
                         .w_full()
                         .h(px(1.0))
                         .bg(theme_color(theme.borders.subtle)),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .id("vault-add-folder")
                         .w_full()
                         .px(px(SPACE_3))
@@ -1569,7 +1569,7 @@ impl Render for LibraryPane {
 
         // 3. Optional inline prompt (create / rename / move / confirm trash).
         let prompt_el = self.inline_prompt.as_ref().map(|prompt| match prompt {
-            InlinePrompt::ConfirmDelete { display_name, .. } => sharp_div()
+            InlinePrompt::ConfirmDelete { display_name, .. } => ui_div()
                 .w_full()
                 .px(px(SPACE_3))
                 .py(px(SPACE_2))
@@ -1580,18 +1580,18 @@ impl Render for LibraryPane {
                 .flex_col()
                 .gap(px(SPACE_2))
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(12.0))
                         .text_color(theme_color(theme.text.primary))
                         .child(format!("Move '{display_name}' to Trash?")),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .flex()
                         .flex_row()
                         .gap(px(SPACE_2))
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .id("lib-confirm-trash-yes")
                                 .px(px(SPACE_2))
                                 .py(px(SPACE_1))
@@ -1610,7 +1610,7 @@ impl Render for LibraryPane {
                                 .child("Move to Trash (y)"),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .id("lib-confirm-trash-no")
                                 .px(px(SPACE_2))
                                 .py(px(SPACE_1))
@@ -1673,20 +1673,20 @@ impl Render for LibraryPane {
 
         if active_vault.is_none() {
             tree_body = tree_body.child(
-                sharp_div()
+                ui_div()
                     .px(px(SPACE_4))
                     .py(px(SPACE_4))
                     .flex()
                     .flex_col()
                     .gap(px(SPACE_3))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(12.0))
                             .text_color(theme_color(theme.text.secondary))
                             .child("No vault selected. Register a local folder of Markdown notes to browse and organize your writing."),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .id("lib-empty-add-vault")
                             .px(px(SPACE_3))
                             .py(px(SPACE_2))
@@ -1708,7 +1708,7 @@ impl Render for LibraryPane {
             );
         } else if rows.is_empty() {
             tree_body = tree_body.child(
-                sharp_div()
+                ui_div()
                     .px(px(SPACE_4))
                     .py(px(SPACE_4))
                     .text_size(px(12.0))
@@ -1785,7 +1785,7 @@ impl Render for LibraryPane {
                 let can_drop_dir = drop_dir.clone();
                 let drop_handler_dir = drop_dir.clone();
 
-                let row_el = sharp_div()
+                let row_el = ui_div()
                     .id(("library-row", idx))
                     .on_drag(drag_payload, |payload: &LibraryDrag, _offset, _window, cx| {
                         let label: SharedString = payload.name.clone().into();
@@ -1841,7 +1841,7 @@ impl Render for LibraryPane {
                         }),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .w(px(SPACE_4 + SPACE_2))
                             .flex_shrink_0()
                             .flex()
@@ -1851,7 +1851,7 @@ impl Render for LibraryPane {
                             .child(shortcut_label),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex_1()
                             .min_w_0()
                             .pl(px(tree_indent_px))
@@ -1861,7 +1861,7 @@ impl Render for LibraryPane {
                             .gap(px(SPACE_2))
                             .overflow_hidden()
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .w(px(SPACE_3))
                                     .flex_shrink_0()
                                     .text_size(px(11.0))
@@ -1869,7 +1869,7 @@ impl Render for LibraryPane {
                                     .child(glyph),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(13.0))
@@ -1891,7 +1891,7 @@ impl Render for LibraryPane {
             let root_drop_bg = theme_color(theme.surfaces.active);
             let root_drop_border = theme_color(theme.borders.focused);
             tree_body = tree_body.child(
-                sharp_div()
+                ui_div()
                     .id("library-root-drop-zone")
                     .flex_1()
                     .min_h(px(SPACE_4 * 2.0))
@@ -1912,7 +1912,7 @@ impl Render for LibraryPane {
             );
         }
 
-        // 5. Optional sharp-cornered right-click context menu overlay.
+        // 5. Optional right-click context menu overlay.
         let context_menu_el = self.context_menu.as_ref().map(|menu| {
             let viewport_size = window.viewport_size();
             let pane_width = clamp_pane_width(
@@ -1926,7 +1926,7 @@ impl Render for LibraryPane {
             let menu_x = f32::from(menu.position.x).clamp(SPACE_2, max_x);
             let menu_y = f32::from(menu.position.y).clamp(SPACE_2, max_y);
 
-            let mut menu_box = sharp_div()
+            let mut menu_box = ui_div()
                 .id("library-context-menu")
                 .absolute()
                 .left(px(menu_x))
@@ -1944,7 +1944,7 @@ impl Render for LibraryPane {
             for (idx, item) in menu.items.iter().enumerate() {
                 if item.separator_before {
                     menu_box = menu_box.child(
-                        sharp_div()
+                        ui_div()
                             .w_full()
                             .h(px(1.0))
                             .my(px(MIN_BORDER_TEXT_INSET_PX))
@@ -1961,7 +1961,7 @@ impl Render for LibraryPane {
                 };
 
                 menu_box = menu_box.child(
-                    sharp_div()
+                    ui_div()
                         .id(("library-ctx-item", idx))
                         .w_full()
                         .px(px(SPACE_3))
@@ -1986,13 +1986,13 @@ impl Render for LibraryPane {
                             }),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .text_size(px(12.0))
                                 .text_color(label_color)
                                 .child(item.label),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .text_size(px(10.0))
                                 .text_color(theme_color(theme.text.muted))
                                 .child(item.shortcut),
@@ -2000,7 +2000,7 @@ impl Render for LibraryPane {
                 );
             }
 
-            sharp_div()
+            ui_div()
                 .id("library-context-menu-backdrop")
                 .absolute()
                 .inset_0()
@@ -2021,7 +2021,7 @@ impl Render for LibraryPane {
                 .child(menu_box)
         });
 
-        let mut root = sharp_div()
+        let mut root = ui_div()
             .relative()
             .size_full()
             .bg(theme_color(theme.surfaces.pane))
@@ -2052,7 +2052,7 @@ impl Render for LibraryPane {
 }
 
 fn render_text_prompt_box(label: &str, value: &str, theme: &ccw_core::theme::Theme) -> gpui::Div {
-    sharp_div()
+    ui_div()
         .w_full()
         .px(px(SPACE_3))
         .py(px(SPACE_2))
@@ -2063,13 +2063,13 @@ fn render_text_prompt_box(label: &str, value: &str, theme: &ccw_core::theme::The
         .flex_col()
         .gap(px(SPACE_1))
         .child(
-            sharp_div()
+            ui_div()
                 .text_size(px(10.0))
                 .text_color(theme_color(theme.text.secondary))
                 .child(label.to_string()),
         )
         .child(
-            sharp_div()
+            ui_div()
                 .w_full()
                 .px(px(SPACE_2))
                 .py(px(SPACE_1))
@@ -2083,7 +2083,7 @@ fn render_text_prompt_box(label: &str, value: &str, theme: &ccw_core::theme::The
                 .text_color(theme_color(theme.text.primary))
                 .child(value.to_string())
                 .child(
-                    sharp_div()
+                    ui_div()
                         .w(px(2.0))
                         .h(px(14.0))
                         .bg(theme_color(theme.cursor.insert)),
