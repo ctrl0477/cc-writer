@@ -10,7 +10,7 @@ use super::{
 };
 use crate::ui::{
     AppConfigGlobal, MIN_BORDER_TEXT_INSET_PX, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
-    sharp_div, theme_color,
+    UiCorners, theme_color, ui_div,
 };
 use crate::vault_store::AppVaultStore;
 use ccw_core::config::LibrarySortOrder;
@@ -33,14 +33,14 @@ impl SettingsModal {
             .map(|v| v.name.clone());
 
         // Action bar
-        let action_bar = sharp_div()
+        let action_bar = ui_div()
             .w_full()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(SPACE_2))
             .child(
-                sharp_div()
+                ui_div()
                     .id("vaults-register-existing")
                     .px(px(SPACE_3))
                     .py(px(SPACE_2))
@@ -64,7 +64,7 @@ impl SettingsModal {
                     .child("+ Register Existing Folder…"),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .id("vaults-create-new")
                     .px(px(SPACE_3))
                     .py(px(SPACE_2))
@@ -97,7 +97,7 @@ impl SettingsModal {
         let create_panel = if self.creating_vault {
             let focused = self.active_field == Some(ActiveTextField::NewVaultName);
             Some(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .p(px(SPACE_3))
                     .bg(theme_color(theme.surfaces.overlay))
@@ -107,13 +107,13 @@ impl SettingsModal {
                     .flex_col()
                     .gap(px(SPACE_2))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(11.0))
                             .text_color(theme_color(theme.text.secondary))
                             .child("Enter a name for the new vault folder, then choose its parent directory on disk:"),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex()
                             .flex_row()
                             .items_center()
@@ -137,7 +137,7 @@ impl SettingsModal {
                                 ),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .id("vaults-create-pick-parent")
                                     .px(px(SPACE_3))
                                     .py(px(SPACE_1))
@@ -156,7 +156,7 @@ impl SettingsModal {
                                     .child("Choose Parent Folder…"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .id("vaults-create-cancel")
                                     .px(px(SPACE_2))
                                     .py(px(SPACE_1))
@@ -184,11 +184,11 @@ impl SettingsModal {
 
         // Library sort order (folders, subfolders, and notes across the Library tree)
         let library_sort = cx.global::<AppConfigGlobal>().0.library.sort_order;
-        let mut library_sort_ctrl = sharp_div().flex().flex_row().items_center();
+        let mut library_sort_ctrl = ui_div().flex().flex_row().items_center();
         for (i, order) in LibrarySortOrder::ALL.iter().copied().enumerate() {
             let active = library_sort == order;
             library_sort_ctrl = library_sort_ctrl.child(
-                sharp_div()
+                ui_div()
                     .id(("lib-sort-opt", i))
                     .px(px(SPACE_2))
                     .py(px(SPACE_1))
@@ -226,7 +226,7 @@ impl SettingsModal {
                     .child(order.label()),
             );
         }
-        let library_section = sharp_div().flex().flex_col().child(section_header(
+        let library_section = ui_div().flex().flex_col().child(section_header(
             "Library",
             "Order of folders, subfolders, and notes in the Library tree. Folders always list before notes.",
             theme,
@@ -239,11 +239,11 @@ impl SettingsModal {
         ));
 
         // Registered Vaults list
-        let mut vault_cards = sharp_div().w_full().flex().flex_col().gap(px(SPACE_2));
+        let mut vault_cards = ui_div().w_full().flex().flex_col().gap(px(SPACE_2));
 
         if vaults.is_empty() {
             vault_cards = vault_cards.child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .p(px(SPACE_4))
                     .bg(theme_color(theme.surfaces.pane))
@@ -273,13 +273,13 @@ impl SettingsModal {
                 let name_for_confirm = entry.name.clone();
                 let path_for_reveal = entry.path.clone();
 
-                let mut badges = sharp_div()
+                let mut badges = ui_div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(SPACE_2))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme_color(theme.text.primary))
@@ -288,7 +288,7 @@ impl SettingsModal {
 
                 if is_active {
                     badges = badges.child(
-                        sharp_div()
+                        ui_div()
                             .px(px(SPACE_2))
                             .py(px(MIN_BORDER_TEXT_INSET_PX))
                             .bg(theme_color(theme.status.accent))
@@ -301,7 +301,7 @@ impl SettingsModal {
 
                 if is_default {
                     badges = badges.child(
-                        sharp_div()
+                        ui_div()
                             .px(px(SPACE_2))
                             .py(px(MIN_BORDER_TEXT_INSET_PX))
                             .bg(theme_color(theme.surfaces.overlay))
@@ -316,7 +316,7 @@ impl SettingsModal {
 
                 if !exists_on_disk {
                     badges = badges.child(
-                        sharp_div()
+                        ui_div()
                             .px(px(SPACE_2))
                             .py(px(MIN_BORDER_TEXT_INSET_PX))
                             .bg(theme_color(theme.surfaces.overlay))
@@ -328,15 +328,11 @@ impl SettingsModal {
                     );
                 }
 
-                let mut btns = sharp_div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(SPACE_1));
+                let mut btns = ui_div().flex().flex_row().items_center().gap(px(SPACE_1));
 
                 if !is_active {
                     btns = btns.child(
-                        sharp_div()
+                        ui_div()
                             .id(("vault-switch", idx))
                             .px(px(SPACE_2))
                             .py(px(SPACE_1))
@@ -376,7 +372,7 @@ impl SettingsModal {
 
                 if !is_default {
                     btns = btns.child(
-                        sharp_div()
+                        ui_div()
                             .id(("vault-default", idx))
                             .px(px(SPACE_2))
                             .py(px(SPACE_1))
@@ -413,7 +409,7 @@ impl SettingsModal {
 
                 if exists_on_disk {
                     btns = btns.child(
-                        sharp_div()
+                        ui_div()
                             .id(("vault-reveal", idx))
                             .px(px(SPACE_2))
                             .py(px(SPACE_1))
@@ -436,7 +432,7 @@ impl SettingsModal {
                 }
 
                 btns = btns.child(
-                    sharp_div()
+                    ui_div()
                         .id(("vault-remove", idx))
                         .px(px(SPACE_2))
                         .py(px(SPACE_1))
@@ -458,7 +454,7 @@ impl SettingsModal {
                         .child("Remove"),
                 );
 
-                let mut card = sharp_div()
+                let mut card = ui_div()
                     .w_full()
                     .p(px(SPACE_3))
                     .bg(if is_active {
@@ -476,14 +472,14 @@ impl SettingsModal {
                     .flex_col()
                     .gap(px(SPACE_2))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex()
                             .flex_row()
                             .items_center()
                             .justify_between()
                             .gap(px(SPACE_3))
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .flex_1()
                                     .flex()
                                     .flex_col()
@@ -491,7 +487,7 @@ impl SettingsModal {
                                     .overflow_hidden()
                                     .child(badges)
                                     .child(
-                                        sharp_div()
+                                        ui_div()
                                             .text_size(px(11.0))
                                             .text_color(theme_color(theme.text.secondary))
                                             .overflow_hidden()
@@ -503,7 +499,7 @@ impl SettingsModal {
 
                 if is_confirming_remove {
                     card = card.child(
-                        sharp_div()
+                        ui_div()
                             .w_full()
                             .pt(px(SPACE_2))
                             .border_t_1()
@@ -514,18 +510,18 @@ impl SettingsModal {
                             .justify_between()
                             .gap(px(SPACE_2))
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .text_size(px(11.0))
                                     .text_color(theme_color(theme.status.warning))
                                     .child("Remove from CC Writer list? Your folder and .md files on disk are NEVER deleted."),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .flex()
                                     .flex_row()
                                     .gap(px(SPACE_2))
                                     .child(
-                                        sharp_div()
+                                        ui_div()
                                             .id(("vault-rm-yes", idx))
                                             .px(px(SPACE_2))
                                             .py(px(SPACE_1))
@@ -577,7 +573,7 @@ impl SettingsModal {
                                             .child("Remove from List"),
                                     )
                                     .child(
-                                        sharp_div()
+                                        ui_div()
                                             .id(("vault-rm-no", idx))
                                             .px(px(SPACE_2))
                                             .py(px(SPACE_1))
@@ -605,7 +601,7 @@ impl SettingsModal {
 
         let mut root = div()
             .id("settings-vaults-scroll")
-            .rounded_none()
+            .ui_rounded()
             .flex_1()
             .min_h_0()
             .w_full()

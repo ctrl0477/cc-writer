@@ -1,4 +1,4 @@
-//! Sharp-cornered (0px radius) Vim `z=` Proof Quick-Fix modal.
+//! Vim `z=` Proof Quick-Fix modal.
 //!
 //! Displays Harper suggestions for the diagnostic under the cursor with
 //! instant `1`–`9` numeric selection, `j`/`k` + `Enter`, `i` (Ignore once),
@@ -6,7 +6,7 @@
 
 use crate::ui::{
     AppConfigGlobal, AppTheme, MIN_BORDER_TEXT_INSET_PX, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
-    SPACE_5, sharp_div, theme_color,
+    SPACE_5, UiCorners, theme_color, ui_div,
 };
 use ccw_core::proof::{DiagnosticSeverity, IgnoreKey, ProofDiagnostic, ProofSuggestion};
 use ccw_core::theme::RgbaColor;
@@ -172,7 +172,7 @@ impl Render for ProofQuickFixModal {
             DiagnosticSeverity::Style => theme.proof.style,
         };
 
-        let header = sharp_div()
+        let header = ui_div()
             .w_full()
             .min_w_0()
             .border_b_1()
@@ -180,13 +180,13 @@ impl Render for ProofQuickFixModal {
             .flex()
             .flex_row()
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(SPACE_1))
                     .flex_shrink_0()
                     .bg(theme_color(accent_token)),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
@@ -196,7 +196,7 @@ impl Render for ProofQuickFixModal {
                     .flex_col()
                     .gap(px(SPACE_1))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .w_full()
                             .min_w_0()
                             .flex()
@@ -205,7 +205,7 @@ impl Render for ProofQuickFixModal {
                             .justify_between()
                             .gap(px(SPACE_2))
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .flex_1()
                                     .min_w_0()
                                     .overflow_hidden()
@@ -214,7 +214,7 @@ impl Render for ProofQuickFixModal {
                                     .items_center()
                                     .gap(px(SPACE_2))
                                     .child(
-                                        sharp_div()
+                                        ui_div()
                                             .flex_shrink_0()
                                             .whitespace_nowrap()
                                             .text_size(px(11.0))
@@ -223,7 +223,7 @@ impl Render for ProofQuickFixModal {
                                             .child(self.diagnostic.kind_label.clone()),
                                     )
                                     .child(
-                                        sharp_div()
+                                        ui_div()
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
@@ -233,7 +233,7 @@ impl Render for ProofQuickFixModal {
                                     ),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .flex_shrink_0()
                                     .whitespace_nowrap()
                                     .text_size(px(10.0))
@@ -242,7 +242,7 @@ impl Render for ProofQuickFixModal {
                             ),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .w_full()
                             .min_w_0()
                             .overflow_hidden()
@@ -252,7 +252,7 @@ impl Render for ProofQuickFixModal {
                     ),
             );
 
-        let mut list = sharp_div()
+        let mut list = ui_div()
             .w_full()
             .min_w_0()
             .overflow_hidden()
@@ -270,7 +270,7 @@ impl Render for ProofQuickFixModal {
                 ),
             };
 
-            let mut row = sharp_div()
+            let mut row = ui_div()
                 .id(("quick-fix-item", idx))
                 .w_full()
                 .min_w_0()
@@ -296,7 +296,7 @@ impl Render for ProofQuickFixModal {
                     }),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .w(px(SPACE_5))
                         .flex_shrink_0()
                         .text_size(px(11.0))
@@ -309,7 +309,7 @@ impl Render for ProofQuickFixModal {
                         .child(hotkey),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -338,7 +338,7 @@ impl Render for ProofQuickFixModal {
             list = list.child(row);
         }
 
-        let footer = sharp_div()
+        let footer = ui_div()
             .w_full()
             .px(px(SPACE_3))
             .py(px(SPACE_2))
@@ -351,7 +351,7 @@ impl Render for ProofQuickFixModal {
             .text_color(theme_color(theme.text.muted))
             .child("1-9 / Enter apply  •  i ignore  •  Esc cancel");
 
-        let panel = sharp_div()
+        let panel = ui_div()
             .w(px(440.0))
             .max_w_full()
             .p(px(MIN_BORDER_TEXT_INSET_PX))
@@ -376,7 +376,7 @@ impl Render for ProofQuickFixModal {
             .bottom_0()
             .left_0()
             .right_0()
-            .rounded_none()
+            .ui_rounded()
             .key_context("ProofQuickFix")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))

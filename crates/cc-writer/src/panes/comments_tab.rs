@@ -1,11 +1,11 @@
 //! Comments tab implementation for [`crate::panes::tools::ToolsPane`].
 //!
-//! Renders anchored comments in document order, an inline sharp-cornered composer/editor
+//! Renders anchored comments in document order, an inline composer/editor
 //! for creating and editing comments, resolve/unresolve & delete controls, and a dedicated
 //! collapsible **Unanchored** section when external edits remove a commented passage.
 
 use crate::panes::tools::{CommentPrompt, ToolsEvent, ToolsPane, truncate_inline};
-use crate::ui::{SPACE_1, SPACE_2, SPACE_3, SPACE_4, sharp_div, theme_color};
+use crate::ui::{SPACE_1, SPACE_2, SPACE_3, SPACE_4, theme_color, ui_div};
 use ccw_core::theme::Theme;
 use ccw_core::vault::{LiveComment, format_archive_timestamp};
 use gpui::{
@@ -379,7 +379,7 @@ impl ToolsPane {
 
     pub(super) fn render_comments_tab(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         if !self.doc_has_vault {
-            return sharp_div()
+            return ui_div()
                 .flex_1()
                 .w_full()
                 .p(px(SPACE_4))
@@ -387,14 +387,14 @@ impl ToolsPane {
                 .flex_col()
                 .gap(px(SPACE_2))
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme_color(theme.text.primary))
                         .child("Comments require a vault note"),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(11.0))
                         .text_color(theme_color(theme.text.muted))
                         .child(
@@ -418,7 +418,7 @@ impl ToolsPane {
             format!("{open_n} open · {resolved_n} resolved")
         };
 
-        let controls = sharp_div()
+        let controls = ui_div()
             .w_full()
             .flex_shrink_0()
             .px(px(SPACE_3))
@@ -431,7 +431,7 @@ impl ToolsPane {
             .justify_between()
             .gap(px(SPACE_2))
             .child(
-                sharp_div()
+                ui_div()
                     .text_size(px(11.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme_color(if open_n > 0 {
@@ -442,13 +442,13 @@ impl ToolsPane {
                     .child(summary),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(SPACE_1))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .id("comments-toggle-resolved")
                             .px(px(SPACE_2))
                             .py(px(SPACE_1))
@@ -494,7 +494,7 @@ impl ToolsPane {
                             }),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .id("comments-new-btn")
                             .px(px(SPACE_2))
                             .py(px(SPACE_1))
@@ -526,7 +526,7 @@ impl ToolsPane {
             .unanchored_comments(self.show_resolved_comments);
 
         let list_body: AnyElement = if anchored.is_empty() && unanchored.is_empty() {
-            sharp_div()
+            ui_div()
                 .flex_1()
                 .w_full()
                 .p(px(SPACE_4))
@@ -534,7 +534,7 @@ impl ToolsPane {
                 .flex_col()
                 .gap(px(SPACE_2))
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme_color(theme.text.secondary))
@@ -545,7 +545,7 @@ impl ToolsPane {
                         }),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(11.0))
                         .text_color(theme_color(theme.text.muted))
                         .child(
@@ -554,7 +554,7 @@ impl ToolsPane {
                 )
                 .into_any_element()
         } else {
-            let mut list = sharp_div()
+            let mut list = ui_div()
                 .id("comments-card-list")
                 .flex_1()
                 .min_h_0()
@@ -583,7 +583,7 @@ impl ToolsPane {
                     "▾"
                 };
                 list = list.child(
-                    sharp_div()
+                    ui_div()
                         .id("comments-unanchored-header")
                         .w_full()
                         .flex_shrink_0()
@@ -612,14 +612,14 @@ impl ToolsPane {
                             }),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .text_size(px(10.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme_color(theme.status.warning))
                                 .child(format!("{caret} UNANCHORED ({})", unanchored.len())),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .text_size(px(10.0))
                                 .text_color(theme_color(theme.text.muted))
                                 .child("u"),
@@ -642,7 +642,7 @@ impl ToolsPane {
             list.into_any_element()
         };
 
-        let footer = sharp_div()
+        let footer = ui_div()
             .w_full()
             .px(px(SPACE_3))
             .py(px(SPACE_2))
@@ -652,7 +652,7 @@ impl ToolsPane {
             .text_color(theme_color(theme.text.muted))
             .child("c new  Enter jump  e edit  r resolve  d del");
 
-        let mut container = sharp_div()
+        let mut container = ui_div()
             .flex_1()
             .w_full()
             .min_h_0()
@@ -682,7 +682,7 @@ impl ToolsPane {
                     format!("{input}▏")
                 };
                 Some(
-                    sharp_div()
+                    ui_div()
                         .w_full()
                         .px(px(SPACE_3))
                         .py(px(SPACE_2))
@@ -693,27 +693,27 @@ impl ToolsPane {
                         .flex_col()
                         .gap(px(SPACE_2))
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .text_size(px(10.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme_color(theme.text.accent))
                                         .child(format!("NEW COMMENT · L{line_1based}")),
                                 )
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .text_size(px(10.0))
                                         .text_color(theme_color(theme.text.muted))
                                         .child("Esc cancel"),
                                 ),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .px(px(SPACE_2))
                                 .py(px(SPACE_1))
                                 .bg(theme_color(theme.surfaces.pane))
@@ -724,7 +724,7 @@ impl ToolsPane {
                                 .child(format!("“{}”", truncate_inline(excerpt, 56))),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .w_full()
                                 .min_h(px(COMMENT_INPUT_MIN_HEIGHT))
                                 .max_h(px(COMMENT_INPUT_MAX_HEIGHT))
@@ -743,14 +743,14 @@ impl ToolsPane {
                                 .child(display),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .justify_end()
                                 .gap(px(SPACE_2))
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .id("comment-composer-cancel")
                                         .px(px(SPACE_2))
                                         .py(px(SPACE_1))
@@ -770,7 +770,7 @@ impl ToolsPane {
                                         .child("Cancel"),
                                 )
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .id("comment-composer-save")
                                         .px(px(SPACE_2))
                                         .py(px(SPACE_1))
@@ -796,7 +796,7 @@ impl ToolsPane {
                 )
             }
             CommentPrompt::Edit { excerpt, input, .. } => Some(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .px(px(SPACE_3))
                     .py(px(SPACE_2))
@@ -807,14 +807,14 @@ impl ToolsPane {
                     .flex_col()
                     .gap(px(SPACE_2))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(10.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme_color(theme.text.accent))
                             .child(format!("EDIT COMMENT · “{}”", truncate_inline(excerpt, 36))),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .w_full()
                             .min_h(px(COMMENT_INPUT_MIN_HEIGHT))
                             .max_h(px(COMMENT_INPUT_MAX_HEIGHT))
@@ -829,13 +829,13 @@ impl ToolsPane {
                             .child(format!("{input}▏")),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex()
                             .flex_row()
                             .justify_end()
                             .gap(px(SPACE_2))
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .id("comment-edit-cancel")
                                     .px(px(SPACE_2))
                                     .py(px(SPACE_1))
@@ -855,7 +855,7 @@ impl ToolsPane {
                                     .child("Cancel"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .id("comment-edit-save")
                                     .px(px(SPACE_2))
                                     .py(px(SPACE_1))
@@ -880,7 +880,7 @@ impl ToolsPane {
                     .into_any_element(),
             ),
             CommentPrompt::ConfirmDelete { excerpt, .. } => Some(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .px(px(SPACE_3))
                     .py(px(SPACE_2))
@@ -891,20 +891,20 @@ impl ToolsPane {
                     .flex_col()
                     .gap(px(SPACE_2))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme_color(theme.status.error))
                             .child(format!("Delete comment on “{excerpt}”?")),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex()
                             .flex_row()
                             .justify_end()
                             .gap(px(SPACE_2))
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .id("comment-del-cancel")
                                     .px(px(SPACE_2))
                                     .py(px(SPACE_1))
@@ -924,7 +924,7 @@ impl ToolsPane {
                                     .child("Cancel (n)"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .id("comment-del-confirm")
                                     .px(px(SPACE_2))
                                     .py(px(SPACE_1))
@@ -983,7 +983,7 @@ impl ToolsPane {
 
         let timestamp = format_archive_timestamp(&comment.record.updated_at);
 
-        let mut inner = sharp_div()
+        let mut inner = ui_div()
             .flex_1()
             .min_w_0()
             .px(px(SPACE_3))
@@ -994,7 +994,7 @@ impl ToolsPane {
             .line_height(relative(1.3))
             // Header row: quoted passage + line/status.
             .child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .min_w_0()
                     .flex()
@@ -1003,7 +1003,7 @@ impl ToolsPane {
                     .justify_between()
                     .gap(px(SPACE_2))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex_1()
                             .min_w_0()
                             .overflow_x_hidden()
@@ -1021,7 +1021,7 @@ impl ToolsPane {
                             )),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex_shrink_0()
                             .whitespace_nowrap()
                             .text_size(px(10.0))
@@ -1041,7 +1041,7 @@ impl ToolsPane {
             )
             // Comment body text (adapts tightly to text height up to a vertical cap).
             .child(if is_selected {
-                sharp_div()
+                ui_div()
                     .id(("comment-body", card_idx))
                     .w_full()
                     .min_w_0()
@@ -1057,7 +1057,7 @@ impl ToolsPane {
                     .child(comment.record.body.clone())
                     .into_any_element()
             } else {
-                sharp_div()
+                ui_div()
                     .w_full()
                     .min_w_0()
                     .max_h(px(COMMENT_BODY_MAX_HEIGHT))
@@ -1075,7 +1075,7 @@ impl ToolsPane {
 
         if is_selected {
             inner = inner.child(
-                sharp_div()
+                ui_div()
                     .text_size(px(9.0))
                     .line_height(relative(1.2))
                     .text_color(theme_color(theme.text.muted))
@@ -1089,7 +1089,7 @@ impl ToolsPane {
             let excerpt_del = truncate_inline(&comment.record.anchor.exact, 40);
             let jump_range = comment.resolved_range.clone();
 
-            let mut actions = sharp_div()
+            let mut actions = ui_div()
                 .w_full()
                 .pt(px(SPACE_1))
                 .flex()
@@ -1100,7 +1100,7 @@ impl ToolsPane {
 
             if let Some(range) = jump_range {
                 actions = actions.child(
-                    sharp_div()
+                    ui_div()
                         .id(("comment-jump", card_idx))
                         .px(px(SPACE_2))
                         .py(px(SPACE_1))
@@ -1127,7 +1127,7 @@ impl ToolsPane {
 
             actions = actions
                 .child(
-                    sharp_div()
+                    ui_div()
                         .id(("comment-edit", card_idx))
                         .px(px(SPACE_2))
                         .py(px(SPACE_1))
@@ -1156,7 +1156,7 @@ impl ToolsPane {
                         .child("Edit (e)"),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .id(("comment-resolve", card_idx))
                         .px(px(SPACE_2))
                         .py(px(SPACE_1))
@@ -1185,7 +1185,7 @@ impl ToolsPane {
                         }),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .id(("comment-delete", card_idx))
                         .px(px(SPACE_2))
                         .py(px(SPACE_1))
@@ -1217,7 +1217,7 @@ impl ToolsPane {
         }
 
         let click_id = id;
-        sharp_div()
+        ui_div()
             .id(("comment-card", card_idx))
             .w_full()
             .flex_shrink_0()
@@ -1250,7 +1250,7 @@ impl ToolsPane {
                     cx.stop_propagation();
                 }),
             )
-            .child(sharp_div().w(px(2.0)).bg(theme_color(accent_bar_color)))
+            .child(ui_div().w(px(2.0)).bg(theme_color(accent_bar_color)))
             .child(inner)
             .into_any_element()
     }

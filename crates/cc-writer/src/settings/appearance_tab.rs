@@ -1,13 +1,13 @@
 //! Appearance & Theme Studio tab of the unified Settings view.
 //!
 //! Covers typography (prose & monospace font pickers, font size, line height, heading scale),
-//! theme selection, Create / Duplicate / Import / Export `.toml` theme management, live
+//! the global UI corner radius, theme selection, Create / Duplicate / Import / Export `.toml` theme management, live
 //! Markdown + UI canvas preview, and a complete 46-token semantic color editor.
 
 use super::{ActiveTextField, SettingsModal, section_header, setting_row, sharp_text_input};
 use crate::ui::{
     AppConfigGlobal, AppTheme, MIN_BORDER_TEXT_INSET_PX, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
-    SPACE_5, sharp_div, theme_color,
+    SPACE_5, UiCorners, theme_color, ui_div,
 };
 use ccw_core::theme::{RgbaColor, Theme, ThemeTokenCategory, ThemeTokenId};
 use gpui::{
@@ -27,7 +27,7 @@ impl SettingsModal {
         let active_has_disk_file = self.active_theme_has_disk_file;
 
         // 1. Typography Controls
-        let prose_font_btn = sharp_div()
+        let prose_font_btn = ui_div()
             .id("app-prose-font-btn")
             .min_w(px(220.0))
             .px(px(SPACE_3))
@@ -64,13 +64,13 @@ impl SettingsModal {
                 }),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .text_size(px(12.0))
                     .text_color(theme_color(theme.text.primary))
                     .child(app_cfg.font_family.clone()),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .text_size(px(11.0))
                     .text_color(theme_color(theme.text.muted))
                     .child(if self.open_font_picker == Some(false) {
@@ -80,7 +80,7 @@ impl SettingsModal {
                     }),
             );
 
-        let mono_font_btn = sharp_div()
+        let mono_font_btn = ui_div()
             .id("app-mono-font-btn")
             .min_w(px(220.0))
             .px(px(SPACE_3))
@@ -117,13 +117,13 @@ impl SettingsModal {
                 }),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .text_size(px(12.0))
                     .text_color(theme_color(theme.text.primary))
                     .child(app_cfg.mono_font_family.clone()),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .text_size(px(11.0))
                     .text_color(theme_color(theme.text.muted))
                     .child(if self.open_font_picker == Some(true) {
@@ -138,7 +138,7 @@ impl SettingsModal {
             .map(|is_mono| self.render_font_picker(is_mono, &app_cfg, theme, cx));
 
         // Font size / Line height / Heading scale compact triple row
-        let size_ctrl = sharp_div()
+        let size_ctrl = ui_div()
             .flex()
             .flex_row()
             .items_center()
@@ -151,7 +151,7 @@ impl SettingsModal {
                 this.set_info(format!("Font size: {} px", next as u32), cx);
             }))
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(64.0))
                     .py(px(SPACE_1))
                     .bg(theme_color(theme.surfaces.canvas))
@@ -171,7 +171,7 @@ impl SettingsModal {
                 this.set_info(format!("Font size: {} px", next as u32), cx);
             }));
 
-        let lh_ctrl = sharp_div()
+        let lh_ctrl = ui_div()
             .flex()
             .flex_row()
             .items_center()
@@ -184,7 +184,7 @@ impl SettingsModal {
                 this.set_info(format!("Line height: {next:.2}"), cx);
             }))
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(64.0))
                     .py(px(SPACE_1))
                     .bg(theme_color(theme.surfaces.canvas))
@@ -204,7 +204,7 @@ impl SettingsModal {
                 this.set_info(format!("Line height: {next:.2}"), cx);
             }));
 
-        let hs_ctrl = sharp_div()
+        let hs_ctrl = ui_div()
             .flex()
             .flex_row()
             .items_center()
@@ -220,7 +220,7 @@ impl SettingsModal {
                 this.set_info(format!("Heading scale: {next:.2}×"), cx);
             }))
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(64.0))
                     .py(px(SPACE_1))
                     .bg(theme_color(theme.surfaces.canvas))
@@ -243,8 +243,59 @@ impl SettingsModal {
                 this.set_info(format!("Heading scale: {next:.2}×"), cx);
             }));
 
+        let cr_effective = app_cfg.effective_corner_radius();
+        let cr_label = if cr_effective.fract() == 0.0 {
+            format!("{} px", cr_effective as u32)
+        } else {
+            format!("{cr_effective:.1} px")
+        };
+        let cr_ctrl = ui_div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(SPACE_1))
+            .child(self.step_btn("app-cr-dec", "−", theme, cx, |this, cx| {
+                let next = cx
+                    .global::<AppConfigGlobal>()
+                    .0
+                    .appearance
+                    .stepped_corner_radius(-1.0);
+                cx.global_mut::<AppConfigGlobal>()
+                    .0
+                    .appearance
+                    .corner_radius = next;
+                this.persist_config_and_sync(false, false, false, cx);
+                this.set_info(format!("Corner radius: {} px", next as u32), cx);
+            }))
+            .child(
+                ui_div()
+                    .w(px(64.0))
+                    .py(px(SPACE_1))
+                    .bg(theme_color(theme.surfaces.canvas))
+                    .border_1()
+                    .border_color(theme_color(theme.borders.default))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(12.0))
+                    .text_color(theme_color(theme.text.primary))
+                    .child(cr_label),
+            )
+            .child(self.step_btn("app-cr-inc", "+", theme, cx, |this, cx| {
+                let next = cx
+                    .global::<AppConfigGlobal>()
+                    .0
+                    .appearance
+                    .stepped_corner_radius(1.0);
+                cx.global_mut::<AppConfigGlobal>()
+                    .0
+                    .appearance
+                    .corner_radius = next;
+                this.persist_config_and_sync(false, false, false, cx);
+                this.set_info(format!("Corner radius: {} px", next as u32), cx);
+            }));
+
         // 2. Theme Picker & Studio Action Bar
-        let mut theme_chips = sharp_div()
+        let mut theme_chips = ui_div()
             .w_full()
             .flex()
             .flex_row()
@@ -255,7 +306,7 @@ impl SettingsModal {
             let is_active = name.eq_ignore_ascii_case(&theme.name);
             let theme_name = name.clone();
             theme_chips = theme_chips.child(
-                sharp_div()
+                ui_div()
                     .id(("theme-pick", idx))
                     .px(px(SPACE_3))
                     .py(px(SPACE_2))
@@ -294,7 +345,7 @@ impl SettingsModal {
             );
         }
 
-        let mut theme_actions = sharp_div()
+        let mut theme_actions = ui_div()
             .w_full()
             .flex()
             .flex_row()
@@ -341,7 +392,7 @@ impl SettingsModal {
             };
             let current_name = theme.name.clone();
             theme_actions = theme_actions.child(
-                sharp_div()
+                ui_div()
                     .id("theme-del-or-reset")
                     .px(px(SPACE_3))
                     .py(px(SPACE_1))
@@ -377,7 +428,7 @@ impl SettingsModal {
                     "New Theme Name (starts from One Dark):".to_string()
                 };
                 Some(
-                    sharp_div()
+                    ui_div()
                         .w_full()
                         .p(px(SPACE_3))
                         .bg(theme_color(theme.surfaces.overlay))
@@ -388,7 +439,7 @@ impl SettingsModal {
                         .items_center()
                         .gap(px(SPACE_2))
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .text_size(px(11.0))
                                 .text_color(theme_color(theme.text.secondary))
                                 .child(heading),
@@ -404,7 +455,7 @@ impl SettingsModal {
                             .flex_1(),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .id("theme-name-commit")
                                 .px(px(SPACE_3))
                                 .py(px(SPACE_1))
@@ -423,7 +474,7 @@ impl SettingsModal {
                                 .child("Create (↵)"),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .id("theme-name-cancel")
                                 .px(px(SPACE_2))
                                 .py(px(SPACE_1))
@@ -449,7 +500,7 @@ impl SettingsModal {
 
         // Optional confirm delete custom theme bar
         let delete_confirm_bar = self.confirm_delete_theme.as_ref().map(|target| {
-            sharp_div()
+            ui_div()
                 .w_full()
                 .p(px(SPACE_3))
                 .bg(theme_color(theme.surfaces.overlay))
@@ -461,18 +512,18 @@ impl SettingsModal {
                 .justify_between()
                 .gap(px(SPACE_3))
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(12.0))
                         .text_color(theme_color(theme.text.primary))
                         .child(format!("Delete custom theme '{target}.toml'?")),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .flex()
                         .flex_row()
                         .gap(px(SPACE_2))
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .id("theme-del-confirm-yes")
                                 .px(px(SPACE_3))
                                 .py(px(SPACE_1))
@@ -491,7 +542,7 @@ impl SettingsModal {
                                 .child("Delete"),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .id("theme-del-confirm-no")
                                 .px(px(SPACE_2))
                                 .py(px(SPACE_1))
@@ -518,7 +569,7 @@ impl SettingsModal {
         // 4. Full Semantic Token Editor (all 46 tokens by category + selected token inspector)
         let token_editor = self.render_token_editor(theme, cx);
 
-        let mut typography_sec = sharp_div()
+        let mut typography_sec = ui_div()
             .flex()
             .flex_col()
             .child(section_header(
@@ -561,9 +612,15 @@ impl SettingsModal {
                 "Per-level typographic scaling ratio for # through #### headings.",
                 theme,
                 hs_ctrl,
+            ))
+            .child(setting_row(
+                "Corner Radius",
+                "Rounding applied to every panel, control, and overlay corner. 0 keeps sharp corners.",
+                theme,
+                cr_ctrl,
             ));
 
-        let mut studio_sec = sharp_div()
+        let mut studio_sec = ui_div()
             .flex()
             .flex_col()
             .gap(px(SPACE_3))
@@ -586,7 +643,7 @@ impl SettingsModal {
 
         div()
             .id("settings-appearance-scroll")
-            .rounded_none()
+            .ui_rounded()
             .flex_1()
             .min_h_0()
             .w_full()
@@ -635,7 +692,7 @@ impl SettingsModal {
             ]
         };
 
-        let mut quick_row = sharp_div().flex().flex_row().flex_wrap().gap(px(SPACE_1));
+        let mut quick_row = ui_div().flex().flex_row().flex_wrap().gap(px(SPACE_1));
         for (i, &preset) in curated.iter().enumerate() {
             let installed = self
                 .system_fonts
@@ -647,7 +704,7 @@ impl SettingsModal {
             let active = current_font.eq_ignore_ascii_case(preset);
             let font_str = preset.to_string();
             quick_row = quick_row.child(
-                sharp_div()
+                ui_div()
                     .id(("font-preset", i))
                     .px(px(SPACE_2))
                     .py(px(SPACE_1))
@@ -695,7 +752,7 @@ impl SettingsModal {
 
         let filtered_len = self.filtered_font_indices.len();
         let font_picker_scroll = self.font_picker_scroll.clone();
-        let list = sharp_div()
+        let list = ui_div()
             .w_full()
             .h(px(168.0))
             .bg(theme_color(theme.surfaces.canvas))
@@ -733,7 +790,7 @@ impl SettingsModal {
                             let chosen = font_name.clone();
                             let preview_family: SharedString = chosen.clone().into();
                             items.push(
-                                sharp_div()
+                                ui_div()
                                     .id(("font-item", font_idx))
                                     .w_full()
                                     .h(px(28.0))
@@ -772,7 +829,7 @@ impl SettingsModal {
                                         }),
                                     )
                                     .child(
-                                        sharp_div()
+                                        ui_div()
                                             .flex_1()
                                             .truncate()
                                             .text_size(px(12.0))
@@ -784,7 +841,7 @@ impl SettingsModal {
                                             .child(font_name.clone()),
                                     )
                                     .child(
-                                        sharp_div()
+                                        ui_div()
                                             .font_family(preview_family)
                                             .text_size(px(12.0))
                                             .text_color(theme_color(theme.text.secondary))
@@ -804,7 +861,7 @@ impl SettingsModal {
                 }),
             );
 
-        sharp_div()
+        ui_div()
             .w_full()
             .my(px(SPACE_2))
             .p(px(SPACE_3))
@@ -815,13 +872,13 @@ impl SettingsModal {
             .flex_col()
             .gap(px(SPACE_2))
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme_color(theme.text.secondary))
@@ -832,7 +889,7 @@ impl SettingsModal {
                             }),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .id("font-picker-close")
                             .px(px(SPACE_2))
                             .text_size(px(11.0))
@@ -899,7 +956,7 @@ impl SettingsModal {
         let base_fs = app_cfg.font_size_px.clamp(12.0, 20.0);
         let h1_fs = (base_fs * app_cfg.heading_scale.clamp(1.0, 1.5)).round();
 
-        sharp_div()
+        ui_div()
             .w_full()
             .bg(theme_color(theme.surfaces.canvas))
             .border_1()
@@ -909,7 +966,7 @@ impl SettingsModal {
             .flex_col()
             .gap(px(SPACE_2))
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -918,14 +975,14 @@ impl SettingsModal {
                     .border_b_1()
                     .border_color(theme_color(theme.borders.subtle))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(10.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme_color(theme.text.muted))
                             .child(format!("LIVE CANVAS PREVIEW · {}", theme.name.to_uppercase())),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex()
                             .flex_row()
                             .items_center()
@@ -938,7 +995,7 @@ impl SettingsModal {
             )
             // YAML Frontmatter preview
             .child(
-                sharp_div()
+                ui_div()
                     .font_family(mono_font.clone())
                     .text_size(px(11.0))
                     .text_color(theme_color(theme.markdown.frontmatter))
@@ -946,7 +1003,7 @@ impl SettingsModal {
             )
             // Outdented Heading preview
             .child(
-                sharp_div()
+                ui_div()
                     .font_family(prose_font.clone())
                     .text_size(px(h1_fs))
                     .font_weight(FontWeight::BOLD)
@@ -955,19 +1012,19 @@ impl SettingsModal {
                     .items_baseline()
                     .gap(px(SPACE_2))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_color(theme_color(theme.markdown.heading_marker))
                             .child("#"),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_color(theme_color(theme.markdown.heading))
                             .child("Distraction-Free Prose"),
                     ),
             )
             // Styled Markdown prose line with bold, italic, inline code, link, comment highlight
             .child(
-                sharp_div()
+                ui_div()
                     .font_family(prose_font.clone())
                     .text_size(px(base_fs))
                     .flex()
@@ -976,54 +1033,54 @@ impl SettingsModal {
                     .items_baseline()
                     .gap(px(SPACE_1))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_color(theme_color(theme.text.primary))
                             .child("Write"),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex()
                             .flex_row()
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .text_color(theme_color(theme.markdown.syntax_marker))
                                     .child("**"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme_color(theme.markdown.bold))
                                     .child("bold"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .text_color(theme_color(theme.markdown.syntax_marker))
                                     .child("**"),
                             ),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex()
                             .flex_row()
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .text_color(theme_color(theme.markdown.syntax_marker))
                                     .child("*"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .italic()
                                     .text_color(theme_color(theme.markdown.italic))
                                     .child("italic"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .text_color(theme_color(theme.markdown.syntax_marker))
                                     .child("*"),
                             ),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .px(px(SPACE_1))
                             .bg(theme_color(theme.surfaces.inline_code))
                             .font_family(mono_font.clone())
@@ -1031,38 +1088,38 @@ impl SettingsModal {
                             .child("`code`"),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .px(px(SPACE_1))
                             .bg(theme_color(theme.comments.anchor_highlight))
                             .text_color(theme_color(theme.text.primary))
                             .child("commented span"),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_color(theme_color(theme.markdown.link_text))
                             .child("[link]"),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_color(theme_color(theme.markdown.link_url))
                             .child("(toml)"),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_color(theme_color(theme.text.dimmed_focus))
                             .child("dimmed focus"),
                     ),
             )
             // Blockquote + Harper underlines preview
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
                     .gap(px(SPACE_3))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .pl(px(SPACE_2))
                             .border_l_2()
                             .border_color(theme_color(theme.markdown.blockquote_bar))
@@ -1072,14 +1129,14 @@ impl SettingsModal {
                             .child("> Blockquote rhythm & selection"),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex()
                             .flex_row()
                             .items_center()
                             .gap(px(SPACE_3))
                             .text_size(px(12.0))
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .pb(px(MIN_BORDER_TEXT_INSET_PX))
                                     .border_b_2()
                                     .border_color(theme_color(theme.proof.spelling))
@@ -1087,7 +1144,7 @@ impl SettingsModal {
                                     .child("speling"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .pb(px(MIN_BORDER_TEXT_INSET_PX))
                                     .border_b_2()
                                     .border_color(theme_color(theme.proof.grammar))
@@ -1095,7 +1152,7 @@ impl SettingsModal {
                                     .child("a apple"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .pb(px(MIN_BORDER_TEXT_INSET_PX))
                                     .border_b_2()
                                     .border_color(theme_color(theme.proof.style))
@@ -1108,7 +1165,7 @@ impl SettingsModal {
 
     fn render_token_editor(&mut self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         // Category selector tabs
-        let mut cat_tabs = sharp_div()
+        let mut cat_tabs = ui_div()
             .w_full()
             .flex()
             .flex_row()
@@ -1119,7 +1176,7 @@ impl SettingsModal {
         for (i, cat) in ThemeTokenCategory::ALL.iter().copied().enumerate() {
             let active = self.active_token_category == cat;
             cat_tabs = cat_tabs.child(
-                sharp_div()
+                ui_div()
                     .id(("tok-cat", i))
                     .px(px(SPACE_3))
                     .py(px(SPACE_2))
@@ -1164,7 +1221,7 @@ impl SettingsModal {
 
         // Left column: token list in selected category
         let tokens = ThemeTokenId::tokens_in_category(self.active_token_category);
-        let mut token_list = sharp_div()
+        let mut token_list = ui_div()
             .flex_1()
             .bg(theme_color(theme.surfaces.pane))
             .border_1()
@@ -1176,7 +1233,7 @@ impl SettingsModal {
             let color = theme.token(tok);
             let is_selected = self.selected_token == tok;
             token_list = token_list.child(
-                sharp_div()
+                ui_div()
                     .id(("tok-row", idx))
                     .w_full()
                     .px(px(SPACE_3))
@@ -1210,13 +1267,13 @@ impl SettingsModal {
                         }),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex()
                             .flex_row()
                             .items_center()
                             .gap(px(SPACE_2))
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .w(px(16.0))
                                     .h(px(16.0))
                                     .bg(theme_color(color))
@@ -1224,17 +1281,17 @@ impl SettingsModal {
                                     .border_color(theme_color(theme.borders.default)),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .flex()
                                     .flex_col()
                                     .child(
-                                        sharp_div()
+                                        ui_div()
                                             .text_size(px(12.0))
                                             .text_color(theme_color(theme.text.primary))
                                             .child(tok.label()),
                                     )
                                     .child(
-                                        sharp_div()
+                                        ui_div()
                                             .text_size(px(10.0))
                                             .text_color(theme_color(theme.text.muted))
                                             .child(tok.key()),
@@ -1242,7 +1299,7 @@ impl SettingsModal {
                             ),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(11.0))
                             .text_color(theme_color(theme.text.secondary))
                             .child(color.to_hex()),
@@ -1257,7 +1314,7 @@ impl SettingsModal {
             matches!(self.active_field, Some(ActiveTextField::TokenHex(t)) if t == sel);
         let hex_valid = RgbaColor::from_hex(self.token_hex_input.trim()).is_ok();
 
-        let inspector = sharp_div()
+        let inspector = ui_div()
             .w(px(300.0))
             .p(px(SPACE_3))
             .bg(theme_color(theme.surfaces.pane))
@@ -1267,13 +1324,13 @@ impl SettingsModal {
             .flex_col()
             .gap(px(SPACE_3))
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(SPACE_3))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .w(px(36.0))
                             .h(px(36.0))
                             .bg(theme_color(cur_color))
@@ -1281,18 +1338,18 @@ impl SettingsModal {
                             .border_color(theme_color(theme.borders.default)),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex()
                             .flex_col()
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .text_size(px(13.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme_color(theme.text.primary))
                                     .child(sel.label()),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .text_size(px(10.0))
                                     .text_color(theme_color(theme.text.muted))
                                     .child(sel.key()),
@@ -1300,23 +1357,23 @@ impl SettingsModal {
                     ),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_col()
                     .gap(px(SPACE_1))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex()
                             .flex_row()
                             .justify_between()
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .text_size(px(10.0))
                                     .text_color(theme_color(theme.text.secondary))
                                     .child("HEX (#RRGGBB or #RRGGBBAA)"),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .text_size(px(10.0))
                                     .text_color(if hex_valid {
                                         theme_color(theme.status.success)
@@ -1354,7 +1411,7 @@ impl SettingsModal {
                     Theme::builtin_by_name(&theme.name).unwrap_or_else(Theme::one_dark);
                 let reset_label = format!("Reset Token to {}", reset_baseline.name);
                 let default_color = reset_baseline.token(sel);
-                sharp_div()
+                ui_div()
                     .id("tok-reset-one-dark")
                     .w_full()
                     .py(px(SPACE_2))
@@ -1381,14 +1438,14 @@ impl SettingsModal {
                     .child(reset_label)
             });
 
-        sharp_div()
+        ui_div()
             .w_full()
             .flex()
             .flex_col()
             .gap(px(SPACE_3))
             .child(cat_tabs)
             .child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .flex()
                     .flex_row()
@@ -1423,14 +1480,14 @@ impl SettingsModal {
             this.apply_active_theme_token(token, c, cx);
         };
 
-        sharp_div()
+        ui_div()
             .w_full()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(SPACE_1))
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(16.0))
                     .text_size(px(11.0))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -1438,7 +1495,7 @@ impl SettingsModal {
                     .child(label),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .id(("ch-dec16", channel_idx))
                     .px(px(SPACE_1))
                     .py(px(MIN_BORDER_TEXT_INSET_PX))
@@ -1459,7 +1516,7 @@ impl SettingsModal {
                     .child("−16"),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .id(("ch-dec1", channel_idx))
                     .px(px(SPACE_1))
                     .py(px(MIN_BORDER_TEXT_INSET_PX))
@@ -1480,7 +1537,7 @@ impl SettingsModal {
                     .child("−"),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(100.0))
                     .h(px(16.0))
                     .bg(theme_color(theme.surfaces.canvas))
@@ -1489,14 +1546,14 @@ impl SettingsModal {
                     .flex()
                     .flex_row()
                     .child(
-                        sharp_div()
+                        ui_div()
                             .w(px(fill_w))
                             .h_full()
                             .bg(theme_color(theme.status.accent)),
                     ),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .id(("ch-inc1", channel_idx))
                     .px(px(SPACE_1))
                     .py(px(MIN_BORDER_TEXT_INSET_PX))
@@ -1517,7 +1574,7 @@ impl SettingsModal {
                     .child("+"),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .id(("ch-inc16", channel_idx))
                     .px(px(SPACE_1))
                     .py(px(MIN_BORDER_TEXT_INSET_PX))
@@ -1538,7 +1595,7 @@ impl SettingsModal {
                     .child("+16"),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(28.0))
                     .flex()
                     .justify_end()
@@ -1556,7 +1613,7 @@ impl SettingsModal {
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> gpui::Stateful<gpui::Div> {
-        sharp_div()
+        ui_div()
             .id(id)
             .px(px(SPACE_3))
             .py(px(SPACE_1))
@@ -1579,14 +1636,14 @@ impl SettingsModal {
 }
 
 fn cursor_badge(mode: &'static str, color: RgbaColor, theme: &Theme) -> gpui::Div {
-    sharp_div()
+    ui_div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(SPACE_1))
-        .child(sharp_div().w(px(8.0)).h(px(12.0)).bg(theme_color(color)))
+        .child(ui_div().w(px(8.0)).h(px(12.0)).bg(theme_color(color)))
         .child(
-            sharp_div()
+            ui_div()
                 .text_size(px(10.0))
                 .text_color(theme_color(theme.text.muted))
                 .child(mode),

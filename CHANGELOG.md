@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Optional rounded corners: set one corner radius (0–16 px) for every panel, control and overlay in Settings › Appearance › Corner Radius, or with `corner_radius` under `[appearance]` in `config.toml`. The default stays `0`, so corners remain square unless you change it.
+
 ## [0.2.2] - 2026-12-19
 
 ### Added

@@ -335,6 +335,7 @@ fn main() {
     app.run(move |cx: &mut App| {
         cx.set_global(AppPathsGlobal(paths));
         cx.set_global(AppConfigGlobal(config));
+        ui::install_corner_radius_sync(cx);
         cx.set_global(AppStateGlobal(state));
         cx.set_global(AppTheme(theme));
         let vault_store = cx.new(VaultStore::new);

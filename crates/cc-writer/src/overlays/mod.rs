@@ -1,4 +1,4 @@
-//! Sharp-cornered (0px radius) transient bottom overlay for Vim Ex commands (`:`),
+//! Transient bottom overlay for Vim Ex commands (`:`),
 //! incremental search (`/` / `?`), interactive substitution prompts, pending key
 //! sequences, and brief mode-change / status notices, plus the Quick-Switcher modal.
 //!
@@ -8,7 +8,7 @@ pub mod proof_hover;
 pub mod proof_quick_fix;
 pub mod quick_switcher;
 
-use crate::ui::{SPACE_1, SPACE_2, SPACE_3, SPACE_4, sharp_div, theme_color};
+use crate::ui::{SPACE_1, SPACE_2, SPACE_3, SPACE_4, UiCorners, theme_color, ui_div};
 use ccw_core::theme::Theme;
 use ccw_core::vim::{MessageSeverity, OverlaySnapshot, StatusMessage, VimMode};
 use gpui::{AnyElement, FontWeight, SharedString, Styled, div, prelude::*, px};
@@ -48,7 +48,7 @@ pub fn render_transient_overlay(
                     (text.as_str(), "")
                 };
 
-                let mut row = sharp_div()
+                let mut row = ui_div()
                     .w(px(prose_width_px))
                     .px(px(SPACE_3))
                     .py(px(SPACE_2))
@@ -63,31 +63,31 @@ pub fn render_transient_overlay(
                     .font_family(mono.clone())
                     .text_size(px(14.0))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .flex()
                             .flex_row()
                             .items_center()
                             .overflow_hidden()
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .text_color(theme_color(theme.text.accent))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .mr(px(SPACE_1))
                                     .child(prefix.to_string()),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .text_color(theme_color(theme.text.primary))
                                     .child(before.to_string()),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .w(px(2.0))
                                     .h(px(16.0))
                                     .bg(theme_color(theme.cursor.normal)),
                             )
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .text_color(theme_color(theme.text.primary))
                                     .child(after.to_string()),
                             ),
@@ -100,7 +100,7 @@ pub fn render_transient_overlay(
                         theme_color(theme.text.secondary)
                     };
                     row = row.child(
-                        sharp_div()
+                        ui_div()
                             .text_color(count_color)
                             .text_size(px(12.0))
                             .child(format!("[{cur}/{total}]")),
@@ -111,7 +111,7 @@ pub fn render_transient_overlay(
                         None => format!("Tab ({})", suggestions.len()),
                     };
                     row = row.child(
-                        sharp_div()
+                        ui_div()
                             .flex_shrink_0()
                             .text_color(theme_color(theme.text.muted))
                             .text_size(px(11.0))
@@ -136,7 +136,7 @@ pub fn render_transient_overlay(
                     };
                     let end = (start + MAX_VISIBLE).min(total);
 
-                    let mut list = sharp_div()
+                    let mut list = ui_div()
                         .w(px(prose_width_px))
                         .bg(theme_color(theme.surfaces.overlay))
                         .border_t_1()
@@ -149,7 +149,7 @@ pub fn render_transient_overlay(
 
                     for (idx, item) in suggestions.iter().enumerate().take(end).skip(start) {
                         let is_selected = *selected_suggestion == Some(idx);
-                        let mut item_row = sharp_div()
+                        let mut item_row = ui_div()
                             .w_full()
                             .px(px(SPACE_3))
                             .py(px(SPACE_1))
@@ -164,7 +164,7 @@ pub fn render_transient_overlay(
                             .justify_between()
                             .gap(px(SPACE_3));
 
-                        let mut left = sharp_div()
+                        let mut left = ui_div()
                             .flex()
                             .flex_row()
                             .items_center()
@@ -173,7 +173,7 @@ pub fn render_transient_overlay(
 
                         if is_selected {
                             left = left.child(
-                                sharp_div()
+                                ui_div()
                                     .w(px(2.0))
                                     .h(px(14.0))
                                     .bg(theme_color(theme.cursor.normal)),
@@ -181,7 +181,7 @@ pub fn render_transient_overlay(
                         }
 
                         left = left.child(
-                            sharp_div()
+                            ui_div()
                                 .text_size(px(13.0))
                                 .font_weight(if is_selected {
                                     FontWeight::SEMIBOLD
@@ -198,7 +198,7 @@ pub fn render_transient_overlay(
 
                         if !item.detail.is_empty() {
                             left = left.child(
-                                sharp_div()
+                                ui_div()
                                     .text_size(px(11.0))
                                     .text_color(theme_color(theme.text.muted))
                                     .child(item.detail.clone()),
@@ -206,7 +206,7 @@ pub fn render_transient_overlay(
                         }
 
                         item_row = item_row.child(left).child(
-                            sharp_div()
+                            ui_div()
                                 .flex_shrink_0()
                                 .text_size(px(12.0))
                                 .text_color(theme_color(theme.text.secondary))
@@ -216,7 +216,7 @@ pub fn render_transient_overlay(
                         list = list.child(item_row);
                     }
 
-                    sharp_div()
+                    ui_div()
                         .flex()
                         .flex_col()
                         .child(list)
@@ -224,7 +224,7 @@ pub fn render_transient_overlay(
                         .into_any_element()
                 }
             }
-            OverlaySnapshot::ConfirmSubstitute { prompt } => sharp_div()
+            OverlaySnapshot::ConfirmSubstitute { prompt } => ui_div()
                 .w(px(prose_width_px))
                 .px(px(SPACE_3))
                 .py(px(SPACE_2))
@@ -242,7 +242,7 @@ pub fn render_transient_overlay(
             OverlaySnapshot::PendingKeys {
                 mode_label,
                 pending,
-            } => sharp_div()
+            } => ui_div()
                 .px(px(SPACE_3))
                 .py(px(SPACE_1))
                 .bg(theme_color(theme.surfaces.overlay))
@@ -255,12 +255,12 @@ pub fn render_transient_overlay(
                 .font_family(mono)
                 .text_size(px(12.0))
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_color(theme_color(theme.text.secondary))
                         .child(*mode_label),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_color(theme_color(theme.text.accent))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(pending.clone()),
@@ -277,7 +277,7 @@ pub fn render_transient_overlay(
                     VimMode::Replace => theme.cursor.replace,
                     _ => theme.cursor.normal,
                 };
-                sharp_div()
+                ui_div()
                     .px(px(SPACE_3))
                     .py(px(SPACE_1))
                     .bg(theme_color(theme.surfaces.overlay))
@@ -291,12 +291,7 @@ pub fn render_transient_overlay(
                     .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme_color(theme.text.primary))
-                    .child(
-                        sharp_div()
-                            .w(px(SPACE_1))
-                            .h(px(16.0))
-                            .bg(theme_color(accent)),
-                    )
+                    .child(ui_div().w(px(SPACE_1)).h(px(16.0)).bg(theme_color(accent)))
                     .child(mode.banner_label())
                     .into_any_element()
             }
@@ -305,7 +300,7 @@ pub fn render_transient_overlay(
                     MessageSeverity::Info => (theme.borders.default, theme.text.primary),
                     MessageSeverity::Error => (theme.status.error, theme.status.error),
                 };
-                sharp_div()
+                ui_div()
                     .max_w(px(prose_width_px))
                     .px(px(SPACE_3))
                     .py(px(SPACE_1))
@@ -329,7 +324,7 @@ pub fn render_transient_overlay(
             .right_0()
             .flex()
             .justify_center()
-            .rounded_none()
+            .ui_rounded()
             .child(bar_content)
             .into_any_element(),
     )

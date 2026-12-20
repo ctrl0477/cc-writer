@@ -1,6 +1,6 @@
 //! Unified Settings view & Theme Studio (`Cmd+,`, macOS menubar Settings…, `:settings`).
 //!
-//! Sharp 0px corners, 4px spacing grid, 100% driven by semantic [`Theme`] tokens,
+//! Global corner radius, 4px spacing grid, 100% driven by semantic [`Theme`] tokens,
 //! with virtualized lists (`uniform_list`), zero render-path disk I/O, lazy font/rule
 //! loading, and instant live updates persisted to TOML across all open windows.
 
@@ -11,7 +11,7 @@ mod vaults_tab;
 
 use crate::ui::{
     AppConfigGlobal, AppPathsGlobal, AppTheme, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_8,
-    sharp_div, theme_color,
+    theme_color, ui_div,
 };
 use crate::vault_store::{AppVaultStore, VaultStoreEvent};
 use ccw_core::proof::{
@@ -1072,13 +1072,13 @@ impl Render for SettingsModal {
             .into();
 
         // Top tab bar (4 equal-rhythm tabs + close button).
-        let mut tab_strip = sharp_div().flex_1().flex().flex_row();
+        let mut tab_strip = ui_div().flex_1().flex().flex_row();
 
         for tab in SettingsTab::ALL {
             let is_active = self.active_tab == tab;
             let num = tab.index() + 1;
             tab_strip = tab_strip.child(
-                sharp_div()
+                ui_div()
                     .id(("settings-tab", tab.index()))
                     .flex_1()
                     .px(px(SPACE_3))
@@ -1111,13 +1111,13 @@ impl Render for SettingsModal {
                         }),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(10.0))
                             .text_color(theme_color(theme.text.muted))
                             .child(format!("{num}")),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(12.0))
                             .font_weight(if is_active {
                                 FontWeight::SEMIBOLD
@@ -1134,14 +1134,14 @@ impl Render for SettingsModal {
             );
         }
 
-        let header = sharp_div()
+        let header = ui_div()
             .w_full()
             .flex()
             .flex_row()
             .bg(theme_color(theme.surfaces.pane))
             .child(tab_strip)
             .child(
-                sharp_div()
+                ui_div()
                     .id("settings-close-btn")
                     .px(px(SPACE_4))
                     .bg(theme_color(theme.surfaces.pane))
@@ -1172,7 +1172,7 @@ impl Render for SettingsModal {
         };
 
         let notice_el = match &self.notice {
-            Some(n) => sharp_div()
+            Some(n) => ui_div()
                 .text_size(px(11.0))
                 .text_color(if n.is_error {
                     theme_color(theme.status.error)
@@ -1180,13 +1180,13 @@ impl Render for SettingsModal {
                     theme_color(theme.status.success)
                 })
                 .child(n.text.clone()),
-            None => sharp_div()
+            None => ui_div()
                 .text_size(px(11.0))
                 .text_color(theme_color(theme.text.muted))
                 .child("Saved automatically to TOML"),
         };
 
-        let footer = sharp_div()
+        let footer = ui_div()
             .w_full()
             .px(px(SPACE_4))
             .py(px(SPACE_2))
@@ -1199,14 +1199,14 @@ impl Render for SettingsModal {
             .justify_between()
             .gap(px(SPACE_3))
             .child(
-                sharp_div()
+                ui_div()
                     .text_size(px(11.0))
                     .text_color(theme_color(theme.text.muted))
                     .child("1-4 / h l tabs · Cmd+, or Esc close"),
             )
             .child(notice_el);
 
-        let modal_box = sharp_div()
+        let modal_box = ui_div()
             .w_full()
             .max_w(px(880.0))
             .h_full()
@@ -1225,7 +1225,7 @@ impl Render for SettingsModal {
             .flex_col()
             .child(header)
             .child(
-                sharp_div()
+                ui_div()
                     .flex_1()
                     .min_h_0()
                     .w_full()
@@ -1237,7 +1237,7 @@ impl Render for SettingsModal {
 
         // Fullscreen click-outside backdrop with generous padding so the live editor canvas
         // stays visible around the edges for instant visual feedback.
-        sharp_div()
+        ui_div()
             .absolute()
             .inset_0()
             .p(px(SPACE_8))
@@ -1255,9 +1255,9 @@ impl Render for SettingsModal {
     }
 }
 
-/// Shared sharp-cornered section header helper (4px scale, pure Theme tokens).
+/// Shared section header helper (global corner radius) (4px scale, pure Theme tokens).
 pub(super) fn section_header(title: &str, subtitle: &str, theme: &Theme) -> gpui::Div {
-    sharp_div()
+    ui_div()
         .w_full()
         .pb(px(SPACE_2))
         .border_b_1()
@@ -1266,14 +1266,14 @@ pub(super) fn section_header(title: &str, subtitle: &str, theme: &Theme) -> gpui
         .flex_col()
         .gap(px(SPACE_1))
         .child(
-            sharp_div()
+            ui_div()
                 .text_size(px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme_color(theme.text.accent))
                 .child(title.to_uppercase()),
         )
         .child(
-            sharp_div()
+            ui_div()
                 .text_size(px(11.0))
                 .text_color(theme_color(theme.text.muted))
                 .child(subtitle.to_string()),
@@ -1287,7 +1287,7 @@ pub(super) fn setting_row(
     theme: &Theme,
     control: impl IntoElement,
 ) -> gpui::Div {
-    sharp_div()
+    ui_div()
         .w_full()
         .py(px(SPACE_3))
         .border_b_1()
@@ -1298,14 +1298,14 @@ pub(super) fn setting_row(
         .justify_between()
         .gap(px(SPACE_4))
         .child(
-            sharp_div()
+            ui_div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(SPACE_1))
                 .child(
-                    sharp_div()
+                    ui_div()
                         .w_full()
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
@@ -1313,17 +1313,17 @@ pub(super) fn setting_row(
                         .child(title.to_string()),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .w_full()
                         .text_size(px(11.0))
                         .text_color(theme_color(theme.text.secondary))
                         .child(description.to_string()),
                 ),
         )
-        .child(sharp_div().flex_none().max_w_full().child(control))
+        .child(ui_div().flex_none().max_w_full().child(control))
 }
 
-/// Shared sharp-cornered inline text input box (0px corners, insert-cursor bar when focused).
+/// Shared inline text input box (global corner radius, insert-cursor bar when focused).
 pub(super) fn sharp_text_input(
     id: impl Into<gpui::ElementId>,
     value: &str,
@@ -1332,49 +1332,49 @@ pub(super) fn sharp_text_input(
     theme: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
     let content = if value.is_empty() && !focused {
-        sharp_div()
+        ui_div()
             .text_color(theme_color(theme.text.muted))
             .child(placeholder.to_string())
     } else if value.is_empty() {
-        sharp_div()
+        ui_div()
             .flex()
             .flex_row()
             .items_center()
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(2.0))
                     .h(px(14.0))
                     .bg(theme_color(theme.cursor.insert)),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .ml(px(SPACE_1))
                     .text_color(theme_color(theme.text.muted))
                     .child(placeholder.to_string()),
             )
     } else if focused {
-        sharp_div()
+        ui_div()
             .flex()
             .flex_row()
             .items_center()
             .child(
-                sharp_div()
+                ui_div()
                     .text_color(theme_color(theme.text.primary))
                     .child(value.to_string()),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(2.0))
                     .h(px(14.0))
                     .bg(theme_color(theme.cursor.insert)),
             )
     } else {
-        sharp_div()
+        ui_div()
             .text_color(theme_color(theme.text.primary))
             .child(value.to_string())
     };
 
-    sharp_div()
+    ui_div()
         .id(id)
         .px(px(SPACE_2))
         .py(px(SPACE_1))

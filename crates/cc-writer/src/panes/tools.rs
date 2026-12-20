@@ -1,12 +1,12 @@
 //! Right Pane — Tools: balanced top-tabbed frame (`Proof | Comments | Archive | Stats`)
-//! with sharp 0px corners, pure Theme tokens, 4px visual rhythm, and full Vim navigation
+//! with global-radius corners, pure Theme tokens, 4px visual rhythm, and full Vim navigation
 //! (`h`/`l`, `Shift+1`-`4`, `j`/`k`, `gg`/`G`, `Enter`, `Tab`, `1`-`6` in Proof, `Esc`,
 //! plus tab-specific actions).
 
 use super::shift_digit_index;
 use crate::ui::{
     AppConfigGlobal, AppTheme, MIN_BORDER_TEXT_INSET_PX, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
-    sharp_div, theme_color,
+    theme_color, ui_div,
 };
 use ccw_core::proof::{
     DiagnosticSeverity, IgnoreKey, ProofDiagnostic, ProofReport, ProofSuggestion,
@@ -858,7 +858,7 @@ impl ToolsPane {
         };
 
         // Top controls bar: status + master Proof toggle + Inline underline toggle.
-        let controls = sharp_div()
+        let controls = ui_div()
             .w_full()
             .px(px(SPACE_3))
             .py(px(SPACE_2))
@@ -870,7 +870,7 @@ impl ToolsPane {
             .justify_between()
             .gap(px(SPACE_2))
             .child(
-                sharp_div()
+                ui_div()
                     .text_size(px(11.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme_color(if !proof_enabled {
@@ -883,13 +883,13 @@ impl ToolsPane {
                     .child(status_label),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(SPACE_1))
                     .child(
-                        sharp_div()
+                        ui_div()
                             .id("proof-underline-toggle")
                             .px(px(SPACE_2))
                             .py(px(SPACE_1))
@@ -922,7 +922,7 @@ impl ToolsPane {
                             .child("Line"),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .id("proof-master-toggle")
                             .px(px(SPACE_2))
                             .py(px(SPACE_1))
@@ -980,7 +980,7 @@ impl ToolsPane {
             ),
         ];
 
-        let mut filter_bar = sharp_div()
+        let mut filter_bar = ui_div()
             .w_full()
             .border_b_1()
             .border_color(theme_color(theme.borders.subtle))
@@ -990,7 +990,7 @@ impl ToolsPane {
         for (idx, (filter_val, label, count, dot_color)) in filter_options.into_iter().enumerate() {
             let active = !self.showing_ignored && self.severity_filter == filter_val;
             filter_bar = filter_bar.child(
-                sharp_div()
+                ui_div()
                     .id(("proof-filter", idx))
                     .flex_1()
                     .min_w_0()
@@ -1035,7 +1035,7 @@ impl ToolsPane {
         // Virtualized diagnostic list (O(viewport) even for 50k-word manuscripts with 1,000+ issues).
         let filtered_len = self.filtered_proof_indices.len();
         let list_body: AnyElement = if !proof_enabled {
-            sharp_div()
+            ui_div()
                 .flex_1()
                 .w_full()
                 .p(px(SPACE_4))
@@ -1043,14 +1043,14 @@ impl ToolsPane {
                 .flex_col()
                 .gap(px(SPACE_2))
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme_color(theme.text.secondary))
                         .child("Harper proofing is paused"),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(11.0))
                         .text_color(theme_color(theme.text.muted))
                         .child("Press p or click Off above to re-enable local spelling, grammar, and style checks."),
@@ -1064,7 +1064,7 @@ impl ToolsPane {
             } else {
                 "No issues in this category"
             };
-            sharp_div()
+            ui_div()
                 .flex_1()
                 .w_full()
                 .p(px(SPACE_4))
@@ -1072,7 +1072,7 @@ impl ToolsPane {
                 .flex_col()
                 .gap(px(SPACE_2))
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme_color(if total_n == 0 && !self.proof_checking {
@@ -1083,7 +1083,7 @@ impl ToolsPane {
                         .child(empty_title),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(11.0))
                         .text_color(theme_color(theme.text.muted))
                         .child(
@@ -1093,7 +1093,7 @@ impl ToolsPane {
                 .into_any_element()
         } else {
             let pane = cx.entity().clone();
-            sharp_div()
+            ui_div()
                 .flex_1()
                 .w_full()
                 .min_h_0()
@@ -1110,11 +1110,11 @@ impl ToolsPane {
                         ) = {
                             let this = pane.read(cx);
                             let Some(&report_idx) = this.filtered_proof_indices.get(pos) else {
-                                return sharp_div().into_any_element();
+                                return ui_div().into_any_element();
                             };
                             let Some(diag) = this.current_proof_diagnostics().get(report_idx)
                             else {
-                                return sharp_div().into_any_element();
+                                return ui_div().into_any_element();
                             };
                             (
                                 diag.clone(),
@@ -1132,7 +1132,7 @@ impl ToolsPane {
                         };
 
                         let pane_select = pane.clone();
-                        let mut card_content = sharp_div()
+                        let mut card_content = ui_div()
                             .flex_1()
                             .min_w_0()
                             .px(px(SPACE_3))
@@ -1142,7 +1142,7 @@ impl ToolsPane {
                             .gap(px(SPACE_1))
                             .line_height(relative(1.3))
                             .child(
-                                sharp_div()
+                                ui_div()
                                     .w_full()
                                     .min_w_0()
                                     .flex()
@@ -1151,7 +1151,7 @@ impl ToolsPane {
                                     .justify_between()
                                     .gap(px(SPACE_2))
                                     .child(
-                                        sharp_div()
+                                        ui_div()
                                             .flex_1()
                                             .min_w_0()
                                             .overflow_x_hidden()
@@ -1160,7 +1160,7 @@ impl ToolsPane {
                                             .items_center()
                                             .gap(px(SPACE_2))
                                             .child(
-                                                sharp_div()
+                                                ui_div()
                                                     .flex_shrink_0()
                                                     .text_size(px(10.0))
                                                     .font_weight(FontWeight::SEMIBOLD)
@@ -1168,7 +1168,7 @@ impl ToolsPane {
                                                     .child(diag.severity.label()),
                                             )
                                             .child(
-                                                sharp_div()
+                                                ui_div()
                                                     .min_w_0()
                                                     .overflow_x_hidden()
                                                     .whitespace_nowrap()
@@ -1182,7 +1182,7 @@ impl ToolsPane {
                                             ),
                                     )
                                     .child(
-                                        sharp_div()
+                                        ui_div()
                                             .flex_shrink_0()
                                             .whitespace_nowrap()
                                             .text_size(px(10.0))
@@ -1202,7 +1202,7 @@ impl ToolsPane {
 
                         if !is_selected {
                             card_content = card_content.child(
-                                sharp_div()
+                                ui_div()
                                     .w_full()
                                     .min_w_0()
                                     .overflow_x_hidden()
@@ -1213,7 +1213,7 @@ impl ToolsPane {
                             );
                         }
 
-                        let header_row = sharp_div()
+                        let header_row = ui_div()
                             .id(("proof-card", pos))
                             .w_full()
                             .bg(theme_color(if is_selected {
@@ -1232,10 +1232,10 @@ impl ToolsPane {
                                 });
                                 cx.stop_propagation();
                             })
-                            .child(sharp_div().w(px(2.0)).bg(theme_color(sev_color)))
+                            .child(ui_div().w(px(2.0)).bg(theme_color(sev_color)))
                             .child(card_content);
 
-                        let mut item = sharp_div()
+                        let mut item = ui_div()
                             .w_full()
                             .border_b_1()
                             .border_color(theme_color(theme.borders.subtle))
@@ -1245,7 +1245,7 @@ impl ToolsPane {
 
                         // Inline accept / decline controls directly below the currently selected issue.
                         if is_selected {
-                            let mut inline_body = sharp_div()
+                            let mut inline_body = ui_div()
                                 .flex_1()
                                 .min_w_0()
                                 .px(px(SPACE_3))
@@ -1255,7 +1255,7 @@ impl ToolsPane {
                                 .gap(px(SPACE_2))
                                 .line_height(relative(1.3))
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .w_full()
                                         .min_w_0()
                                         .text_size(px(11.0))
@@ -1264,7 +1264,7 @@ impl ToolsPane {
                                 );
 
                             if !showing_ignored && !diag.suggestions.is_empty() {
-                                let mut suggestions_row = sharp_div()
+                                let mut suggestions_row = ui_div()
                                     .w_full()
                                     .flex()
                                     .flex_row()
@@ -1277,7 +1277,7 @@ impl ToolsPane {
                                     let suggestion = sug.clone();
                                     let pane_apply = pane.clone();
                                     suggestions_row = suggestions_row.child(
-                                        sharp_div()
+                                        ui_div()
                                             .id(("proof-sug", pos * 16 + s_idx))
                                             .px(px(SPACE_2))
                                             .py(px(SPACE_1))
@@ -1314,7 +1314,7 @@ impl ToolsPane {
                                                 },
                                             )
                                             .child(
-                                                sharp_div()
+                                                ui_div()
                                                     .text_size(px(10.0))
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(theme_color(if s_selected {
@@ -1332,7 +1332,7 @@ impl ToolsPane {
 
                             let ignore_key = diag.ignore_key();
                             let pane_ignore = pane.clone();
-                            let mut actions_row = sharp_div()
+                            let mut actions_row = ui_div()
                                 .w_full()
                                 .flex()
                                 .flex_row()
@@ -1340,7 +1340,7 @@ impl ToolsPane {
                                 .items_center()
                                 .gap(px(SPACE_2))
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .id(("proof-ignore-selected", pos))
                                         .px(px(SPACE_2))
                                         .py(px(SPACE_1))
@@ -1383,7 +1383,7 @@ impl ToolsPane {
                                 let word_for_dict = diag.offending_text.clone();
                                 let pane_dict = pane.clone();
                                 actions_row = actions_row.child(
-                                    sharp_div()
+                                    ui_div()
                                         .id(("proof-add-dict-selected", pos))
                                         .px(px(SPACE_2))
                                         .py(px(SPACE_1))
@@ -1410,14 +1410,14 @@ impl ToolsPane {
                             }
 
                             item = item.child(
-                                sharp_div()
+                                ui_div()
                                     .w_full()
                                     .border_t_1()
                                     .border_color(theme_color(theme.borders.subtle))
                                     .bg(theme_color(theme.surfaces.overlay))
                                     .flex()
                                     .flex_row()
-                                    .child(sharp_div().w(px(2.0)).bg(theme_color(sev_color)))
+                                    .child(ui_div().w(px(2.0)).bg(theme_color(sev_color)))
                                     .child(inline_body.child(actions_row)),
                             );
                         }
@@ -1432,7 +1432,7 @@ impl ToolsPane {
         let ignored_n = self.proof_report.ignored_diagnostics.len();
         let showing_ignored = self.showing_ignored;
         let ignored_bar = (proof_enabled && (ignored_n > 0 || showing_ignored)).then(|| {
-            sharp_div()
+            ui_div()
                 .w_full()
                 .px(px(SPACE_3))
                 .py(px(SPACE_2))
@@ -1449,7 +1449,7 @@ impl ToolsPane {
                 .justify_between()
                 .gap(px(SPACE_2))
                 .child(
-                    sharp_div()
+                    ui_div()
                         .id("proof-ignored-toggle")
                         .cursor_pointer()
                         .text_size(px(10.0))
@@ -1479,7 +1479,7 @@ impl ToolsPane {
                         }),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .id("proof-ignored-reset")
                         .px(px(SPACE_1))
                         .cursor_pointer()
@@ -1502,7 +1502,7 @@ impl ToolsPane {
                 )
         });
 
-        let footer = sharp_div()
+        let footer = ui_div()
             .w_full()
             .px(px(SPACE_3))
             .py(px(SPACE_2))
@@ -1516,7 +1516,7 @@ impl ToolsPane {
                 "j/k nav · 1-6/Enter fix · f filter · p on/off"
             });
 
-        let mut container = sharp_div()
+        let mut container = ui_div()
             .flex_1()
             .w_full()
             .min_h_0()
@@ -1537,7 +1537,7 @@ impl ToolsPane {
         let max_count = top_words.first().map(|w| w.count).unwrap_or(1).max(1);
 
         let metric_card = |label: &'static str, value: String, sub: Option<String>| {
-            let mut card = sharp_div()
+            let mut card = ui_div()
                 .flex_1()
                 .p(px(SPACE_2))
                 .bg(theme_color(theme.surfaces.canvas))
@@ -1547,13 +1547,13 @@ impl ToolsPane {
                 .flex_col()
                 .gap(px(SPACE_1))
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(10.0))
                         .text_color(theme_color(theme.text.muted))
                         .child(label),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(14.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme_color(theme.text.primary))
@@ -1561,7 +1561,7 @@ impl ToolsPane {
                 );
             if let Some(sub_text) = sub {
                 card = card.child(
-                    sharp_div()
+                    ui_div()
                         .text_size(px(10.0))
                         .text_color(theme_color(theme.text.secondary))
                         .child(sub_text),
@@ -1582,7 +1582,7 @@ impl ToolsPane {
             "—".to_string()
         };
 
-        let metrics_grid = sharp_div()
+        let metrics_grid = ui_div()
             .w_full()
             .p(px(SPACE_3))
             .border_b_1()
@@ -1591,7 +1591,7 @@ impl ToolsPane {
             .flex_col()
             .gap(px(SPACE_2))
             .child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .flex()
                     .flex_row()
@@ -1604,7 +1604,7 @@ impl ToolsPane {
                     )),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .flex()
                     .flex_row()
@@ -1621,7 +1621,7 @@ impl ToolsPane {
                     )),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .flex()
                     .flex_row()
@@ -1638,7 +1638,7 @@ impl ToolsPane {
                     )),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .flex()
                     .flex_row()
@@ -1657,7 +1657,7 @@ impl ToolsPane {
             .map(|v| format!("Grade {v:.1}"))
             .unwrap_or_else(|| "—".to_string());
 
-        let readability = sharp_div()
+        let readability = ui_div()
             .w_full()
             .px(px(SPACE_3))
             .py(px(SPACE_3))
@@ -1667,14 +1667,14 @@ impl ToolsPane {
             .flex_col()
             .gap(px(SPACE_2))
             .child(
-                sharp_div()
+                ui_div()
                     .text_size(px(10.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme_color(theme.text.muted))
                     .child("READABILITY"),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .w_full()
                     .flex()
                     .flex_row()
@@ -1688,7 +1688,7 @@ impl ToolsPane {
             );
 
         // Word frequency header with stop-word toggle.
-        let freq_header = sharp_div()
+        let freq_header = ui_div()
             .w_full()
             .px(px(SPACE_3))
             .py(px(SPACE_2))
@@ -1699,14 +1699,14 @@ impl ToolsPane {
             .items_center()
             .justify_between()
             .child(
-                sharp_div()
+                ui_div()
                     .text_size(px(10.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme_color(theme.text.muted))
                     .child("TOP WORDS"),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .id("stats-stop-word-toggle")
                     .px(px(SPACE_2))
                     .py(px(SPACE_1))
@@ -1748,7 +1748,7 @@ impl ToolsPane {
             );
 
         let freq_list: AnyElement = if top_words.is_empty() {
-            sharp_div()
+            ui_div()
                 .flex_1()
                 .w_full()
                 .p(px(SPACE_4))
@@ -1757,7 +1757,7 @@ impl ToolsPane {
                 .child("Start writing to see word frequency.")
                 .into_any_element()
         } else {
-            let mut list = sharp_div()
+            let mut list = ui_div()
                 .id("stats-word-freq-list")
                 .flex_1()
                 .w_full()
@@ -1770,7 +1770,7 @@ impl ToolsPane {
                 let is_selected = idx == self.selected_word_pos;
                 let ratio = (entry.count as f32 / max_count as f32).clamp(0.05, 1.0);
                 list = list.child(
-                    sharp_div()
+                    ui_div()
                         .id(("stats-word-row", idx))
                         .w_full()
                         .px(px(SPACE_3))
@@ -1794,7 +1794,7 @@ impl ToolsPane {
                             }),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .w_full()
                                 .flex()
                                 .flex_row()
@@ -1802,27 +1802,27 @@ impl ToolsPane {
                                 .justify_between()
                                 .gap(px(SPACE_2))
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .flex()
                                         .flex_row()
                                         .items_center()
                                         .gap(px(SPACE_2))
                                         .child(
-                                            sharp_div()
+                                            ui_div()
                                                 .w(px(20.0))
                                                 .text_size(px(10.0))
                                                 .text_color(theme_color(theme.text.muted))
                                                 .child(format!("{}.", idx + 1)),
                                         )
                                         .child(
-                                            sharp_div()
+                                            ui_div()
                                                 .text_size(px(12.0))
                                                 .text_color(theme_color(theme.text.primary))
                                                 .child(entry.word.clone()),
                                         ),
                                 )
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .text_size(px(11.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme_color(theme.text.secondary))
@@ -1830,12 +1830,12 @@ impl ToolsPane {
                                 ),
                         )
                         .child(
-                            sharp_div()
+                            ui_div()
                                 .w_full()
                                 .h(px(2.0))
                                 .bg(theme_color(theme.surfaces.canvas))
                                 .child(
-                                    sharp_div()
+                                    ui_div()
                                         .h(px(2.0))
                                         .w(gpui::relative(ratio))
                                         .bg(theme_color(theme.borders.focused)),
@@ -1846,7 +1846,7 @@ impl ToolsPane {
             list.into_any_element()
         };
 
-        let footer = sharp_div()
+        let footer = ui_div()
             .w_full()
             .px(px(SPACE_3))
             .py(px(SPACE_2))
@@ -1856,7 +1856,7 @@ impl ToolsPane {
             .text_color(theme_color(theme.text.muted))
             .child("j/k scroll  s toggle stop words  h/l tabs");
 
-        sharp_div()
+        ui_div()
             .flex_1()
             .w_full()
             .min_h_0()
@@ -1902,7 +1902,7 @@ impl Render for ToolsPane {
         };
 
         // Four equal-rhythm top tabs (`Proof | Comments | Archive | Stats`).
-        let mut tab_bar = sharp_div()
+        let mut tab_bar = ui_div()
             .w_full()
             .flex_shrink_0()
             .border_b_1()
@@ -1929,7 +1929,7 @@ impl Render for ToolsPane {
                 RightTab::Stats => tab.label().to_string(),
             };
             tab_bar = tab_bar.child(
-                sharp_div()
+                ui_div()
                     .id(("tools-tab", i))
                     .flex_1()
                     .min_w_0()
@@ -1971,7 +1971,7 @@ impl Render for ToolsPane {
                             cx.stop_propagation();
                         }),
                     )
-                    .child(sharp_div().min_w_0().truncate().child(label)),
+                    .child(ui_div().min_w_0().truncate().child(label)),
             );
         }
 
@@ -1982,7 +1982,7 @@ impl Render for ToolsPane {
             RightTab::Stats => self.render_stats_tab(&theme, cx),
         };
 
-        sharp_div()
+        ui_div()
             .size_full()
             .bg(theme_color(theme.surfaces.pane))
             .text_color(theme_color(theme.text.primary))

@@ -7,7 +7,7 @@
 use super::{ActiveTextField, SettingsModal, section_header, setting_row, sharp_text_input};
 use crate::ui::{
     AppConfigGlobal, AppTheme, MIN_BORDER_TEXT_INSET_PX, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
-    SPACE_5, sharp_div, theme_color,
+    SPACE_5, UiCorners, theme_color, ui_div,
 };
 use crate::vault_store::AppVaultStore;
 use ccw_core::config::EnglishDialect;
@@ -131,7 +131,7 @@ impl SettingsModal {
 
         // 3. Debounce delay
         let debounce_presets: [u64; 4] = [200, 400, 800, 1500];
-        let mut debounce_ctrl = sharp_div()
+        let mut debounce_ctrl = ui_div()
             .flex()
             .flex_row()
             .items_center()
@@ -144,7 +144,7 @@ impl SettingsModal {
                 this.set_info(format!("Proofing debounce: {next} ms"), cx);
             }))
             .child(
-                sharp_div()
+                ui_div()
                     .w(px(72.0))
                     .py(px(SPACE_1))
                     .bg(theme_color(theme.surfaces.canvas))
@@ -167,7 +167,7 @@ impl SettingsModal {
         for preset in debounce_presets {
             let active = cfg.debounce_ms == preset;
             debounce_ctrl = debounce_ctrl.child(
-                sharp_div()
+                ui_div()
                     .id(("prf-deb-preset", preset as usize))
                     .px(px(SPACE_2))
                     .py(px(SPACE_1))
@@ -204,11 +204,11 @@ impl SettingsModal {
         }
 
         // 4. English Dialect segmented selector
-        let mut dialect_ctrl = sharp_div().flex().flex_row().items_center();
+        let mut dialect_ctrl = ui_div().flex().flex_row().items_center();
         for (i, dialect) in EnglishDialect::ALL.iter().copied().enumerate() {
             let active = cfg.dialect == dialect;
             dialect_ctrl = dialect_ctrl.child(
-                sharp_div()
+                ui_div()
                     .id(("prf-dialect", i))
                     .px(px(SPACE_3))
                     .py(px(SPACE_1))
@@ -250,7 +250,7 @@ impl SettingsModal {
         }
 
         // 5. Custom Dictionaries (Global + Active Vault side-by-side, virtualized)
-        let dictionaries_row = sharp_div()
+        let dictionaries_row = ui_div()
             .w_full()
             .flex()
             .flex_row()
@@ -288,7 +288,7 @@ impl SettingsModal {
 
         div()
             .id("settings-proofing-scroll")
-            .rounded_none()
+            .ui_rounded()
             .flex_1()
             .min_h_0()
             .w_full()
@@ -299,7 +299,7 @@ impl SettingsModal {
             .flex_col()
             .gap(px(SPACE_5))
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_col()
                     .child(section_header(
@@ -345,7 +345,7 @@ impl SettingsModal {
                     )),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_col()
                     .gap(px(SPACE_3))
@@ -380,7 +380,7 @@ impl SettingsModal {
             self.global_dict_scroll.clone()
         };
 
-        let mut card = sharp_div()
+        let mut card = ui_div()
             .flex_1()
             .p(px(SPACE_3))
             .bg(theme_color(theme.surfaces.pane))
@@ -390,27 +390,27 @@ impl SettingsModal {
             .flex_col()
             .gap(px(SPACE_2))
             .child(
-                sharp_div()
+                ui_div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme_color(theme.text.primary))
                             .child(title.to_string()),
                     )
                     .child(
-                        sharp_div()
+                        ui_div()
                             .text_size(px(10.0))
                             .text_color(theme_color(theme.text.muted))
                             .child(format!("{word_count} words")),
                     ),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .text_size(px(10.0))
                     .text_color(theme_color(theme.text.muted))
                     .child(subtitle.to_string()),
@@ -418,7 +418,7 @@ impl SettingsModal {
 
         if !available {
             return card.child(
-                sharp_div()
+                ui_div()
                     .py(px(SPACE_3))
                     .text_size(px(11.0))
                     .text_color(theme_color(theme.text.muted))
@@ -435,7 +435,7 @@ impl SettingsModal {
         };
 
         card = card.child(
-            sharp_div()
+            ui_div()
                 .w_full()
                 .flex()
                 .flex_row()
@@ -460,7 +460,7 @@ impl SettingsModal {
                     ),
                 )
                 .child(
-                    sharp_div()
+                    ui_div()
                         .id((prefix, 1usize))
                         .px(px(SPACE_2))
                         .py(px(SPACE_1))
@@ -483,7 +483,7 @@ impl SettingsModal {
         );
 
         let list_box: AnyElement = if word_count == 0 {
-            sharp_div()
+            ui_div()
                 .w_full()
                 .h(px(128.0))
                 .bg(theme_color(theme.surfaces.canvas))
@@ -496,7 +496,7 @@ impl SettingsModal {
                 .into_any_element()
         } else {
             let dict_scroll = scroll_handle.clone();
-            sharp_div()
+            ui_div()
                 .w_full()
                 .h(px(128.0))
                 .bg(theme_color(theme.surfaces.canvas))
@@ -521,7 +521,7 @@ impl SettingsModal {
                                 };
                                 let word_to_remove = word.clone();
                                 items.push(
-                                    sharp_div()
+                                    ui_div()
                                         .id((prefix, 100 + idx))
                                         .w_full()
                                         .h(px(28.0))
@@ -533,7 +533,7 @@ impl SettingsModal {
                                         .items_center()
                                         .justify_between()
                                         .child(
-                                            sharp_div()
+                                            ui_div()
                                                 .flex_1()
                                                 .truncate()
                                                 .text_size(px(12.0))
@@ -541,7 +541,7 @@ impl SettingsModal {
                                                 .child(word.clone()),
                                         )
                                         .child(
-                                            sharp_div()
+                                            ui_div()
                                                 .id((prefix, 10_000 + idx))
                                                 .px(px(SPACE_1))
                                                 .text_size(px(11.0))
@@ -606,7 +606,7 @@ impl SettingsModal {
             format!("{filtered_len} shown · {enabled_total}/{total_rules} on")
         };
 
-        let mut toolbar = sharp_div()
+        let mut toolbar = ui_div()
             .w_full()
             .flex()
             .flex_row()
@@ -631,7 +631,7 @@ impl SettingsModal {
                 ),
             )
             .child(
-                sharp_div()
+                ui_div()
                     .text_size(px(11.0))
                     .text_color(theme_color(theme.text.secondary))
                     .child(status_label),
@@ -639,7 +639,7 @@ impl SettingsModal {
 
         if has_overrides {
             toolbar = toolbar.child(
-                sharp_div()
+                ui_div()
                     .id("prf-reset-rules")
                     .px(px(SPACE_2))
                     .py(px(SPACE_1))
@@ -664,7 +664,7 @@ impl SettingsModal {
         }
 
         let rules_body: AnyElement = if self.rules_loading {
-            sharp_div()
+            ui_div()
                 .w_full()
                 .h(px(280.0))
                 .bg(theme_color(theme.surfaces.canvas))
@@ -676,7 +676,7 @@ impl SettingsModal {
                 .child("Loading Harper lint rule catalog…")
                 .into_any_element()
         } else if filtered_len == 0 {
-            sharp_div()
+            ui_div()
                 .w_full()
                 .h(px(280.0))
                 .bg(theme_color(theme.surfaces.canvas))
@@ -689,7 +689,7 @@ impl SettingsModal {
                 .into_any_element()
         } else {
             let rules_scroll = self.rules_scroll.clone();
-            sharp_div()
+            ui_div()
                 .w_full()
                 .h(px(280.0))
                 .bg(theme_color(theme.surfaces.canvas))
@@ -719,13 +719,13 @@ impl SettingsModal {
                                 let rule_name = rule.name.clone();
                                 let default_enabled = rule.default_enabled;
 
-                                let mut title_row = sharp_div()
+                                let mut title_row = ui_div()
                                     .flex()
                                     .flex_row()
                                     .items_center()
                                     .gap(px(SPACE_2))
                                     .child(
-                                        sharp_div()
+                                        ui_div()
                                             .text_size(px(12.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(if is_enabled {
@@ -738,7 +738,7 @@ impl SettingsModal {
 
                                 if is_modified {
                                     title_row = title_row.child(
-                                        sharp_div()
+                                        ui_div()
                                             .px(px(SPACE_1 + MIN_BORDER_TEXT_INSET_PX))
                                             .py(px(MIN_BORDER_TEXT_INSET_PX))
                                             .bg(theme_color(theme.surfaces.overlay))
@@ -751,7 +751,7 @@ impl SettingsModal {
                                 }
 
                                 items.push(
-                                    sharp_div()
+                                    ui_div()
                                         .id(("prf-rule-row", rule_idx))
                                         .w_full()
                                         .h(px(52.0))
@@ -765,7 +765,7 @@ impl SettingsModal {
                                         .justify_between()
                                         .gap(px(SPACE_3))
                                         .child(
-                                            sharp_div()
+                                            ui_div()
                                                 .flex_1()
                                                 .min_w_0()
                                                 .overflow_hidden()
@@ -774,7 +774,7 @@ impl SettingsModal {
                                                 .gap(px(2.0))
                                                 .child(title_row)
                                                 .child(
-                                                    sharp_div()
+                                                    ui_div()
                                                         .w_full()
                                                         .truncate()
                                                         .text_size(px(11.0))
@@ -785,7 +785,7 @@ impl SettingsModal {
                                                 ),
                                         )
                                         .child(
-                                            sharp_div()
+                                            ui_div()
                                                 .id(("prf-rule-toggle", rule_idx))
                                                 .w(px(48.0))
                                                 .py(px(SPACE_1))
@@ -855,7 +855,7 @@ impl SettingsModal {
                 .into_any_element()
         };
 
-        sharp_div()
+        ui_div()
             .w_full()
             .flex()
             .flex_col()
